@@ -15,7 +15,7 @@
 | Diagnostiikka suoralla URL:llä | FAIL | Ei varmennettua sisältöä, ei oikeaa lähdetodistetta |
 | Bing-hakunäkyvyys | PENDING (18.12.2026) | Sekä site:- että url:-haku tulokseton; Webmaster URL Inspection: molemmat URL:t discovered but not crawled. |
 | Bingbotin Live URL -testit | PASS | 18.12.2026 04.01 ja 04.03 EET: molemmilla URL can be indexed by Bing; No SEO/GEO issues found. Laatutarkastukset ja varsinainen indeksointi vielä avoinna. |
-| Sitemap | PASS (lähetys) | Webmaster Tools: sitemap.xml submitted, Processing; löydetty määrä vielä ei vahvistettu. |
+| Sitemap | PASS (käsittely) | Webmaster Tools 18.12. iltapäivällä – Success, 2 löydettyä URL-osoitetta. |
 | Suorat URL-indeksointipyynnöt | PASS (lähetys) | Molemmat sivut vastaanotettu; Indexing requested. 100 URL:n päiväkohtaisesta kiintiöstä käytetty 2. |
 | Tallennettu agenttiasetus | PASS | Avattu julkaistun TUO Knowledge Test -agentin Määritä-välilehti; oikea projektin Pages-URL tallessa ja verkkohaku käytössä. Muut agentit koskemattomia. |
 | Bing Webmaster Tools | PASS | Microsoft-työtilin admin-suostumusreitti hylätty; TUOn Google-työtilin tavallinen kirjautuminen (perusprofiili ja sähköposti, ei Drive-oikeutta) onnistui. Projektipolku varmennettu HTML-meta-todisteella. |
@@ -51,3 +51,9 @@ Ei maksullista tilausta, kokeilua, Drive-aineiston julkaisua tai muutoksia TUO-O
 - Varmennustodiste `BING_SITE_VERIFICATION` on sivustokohtainen julkinen meta-tunniste, joka sijoitetaan vain rakennettuun HTML-sivuun. Ei tilin API-avaimen tai asiakirjojen käyttöoikeutta. Google-kirjautuminen ei myöntänyt Drive-oikeuksia.
 - Ei Windows-, Microsoft 365- tai Google Workspace -järjestelmänvalvojan oikeuksia. Tämä on sitova tuotantohyväksynnän vaatimus yhdessä maksuttomuuden kanssa.
 - Seuraava portti: Bingin todellinen indeksointi ja A1-haku lähdeviitteineen. Sen jälkeen A2-versiopäivityksen testaus. Vasta onnistuneiden testien jälkeen Drive-tuotantosynkronointi.
+
+## Iltapäivän uusintatesti 18.12.2026
+
+Molemmat A1-sivut avautuivat paikallisessa Chromessa ja niiden tunnukset, lukuarvot ja versiot olivat luettavissa. Bing käsitteli sivustokartan onnistuneesti ja löysi molemmat osoitteet. Kummankin yksittäinen indeksiraportti näytti edelleen tilaa **Discovered but not crawled**. Bingin julkinen sivustohaku ei tuottanut osumia.
+
+TUO Knowledge Test ei löytänyt kummankaan sivun arvoja uudessa keskustelussa. Jatkokoe suorilla URL-osoitteilla ei myöskään tuottanut arvoja tai sisältöön perustuvia lähdeviitteitä. A1 ei läpäissyt testiä. A2 ja Drive odottavat.
