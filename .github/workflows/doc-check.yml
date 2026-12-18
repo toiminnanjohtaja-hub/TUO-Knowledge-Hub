@@ -17,6 +17,6 @@ jobs:
       - name: Install distribution-signed document tools
         run: |
           sudo apt-get -o Acquire::Retries=3 update -qq
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-fin tesseract-ocr-swe tesseract-ocr-eng python3-pil python3-docx python3-openpyxl python3-pptx libreoffice-writer libreoffice-impress libreoffice-calc fonts-dejavu-core
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-fin tesseract-ocr-swe tesseract-ocr-eng python3-pil python3-docx python3-openpyxl libreoffice-writer libreoffice-impress libreoffice-calc fonts-dejavu-core
       - name: Check synthetic documents in temporary storage
         run: /usr/bin/python3 checks/accept.py
