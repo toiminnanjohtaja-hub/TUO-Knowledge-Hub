@@ -1,0 +1,19 @@
+name: Public media header check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['validation/media.mjs', '.github/workflows/public-media.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: node validation/media.mjs
+        env:
+          DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
