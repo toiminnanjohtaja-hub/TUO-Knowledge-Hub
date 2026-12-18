@@ -3,7 +3,7 @@ from tempfile import TemporaryDirectory
 import subprocess, csv, io, os
 from PIL import Image,ImageDraw,ImageFont
 from docx import Document
-from pptx import Presentation
+import zipfile
 from openpyxl import Workbook
 
 def run(*args):
@@ -44,9 +44,11 @@ with TemporaryDirectory() as tmp:
     w=Workbook()
     w.active.append(['TURKU',4826])
     w.save('table.xlsx')
-    p=Presentation()
-    p.slides.add_slide(p.slide_layouts[0]).shapes.title.text=sample
-    p.save('show.pptx')
+    with zipfile.ZipFile('show.odp','w') as z:
+        z.writestr('mimetype','application/vnd.oasis.opendocument.presentation')
+        z.writestr('META-INF/manifest.xml','<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.presentation"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>')
+        z.writestr('content.xml','<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"><office:body><office:presentation><draw:page draw:name="Test"><draw:frame svg:x="2cm" svg:y="2cm" svg:width="10cm" svg:height="3cm"><draw:text-box><text:p>TURKU 4826</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>')
+    run('libreoffice','--headless','--convert-to','pptx','show.odp')
     im=Image.new('RGB',(1400,350),'white')
     ImageDraw.Draw(im).text((90,85),sample,font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',96),fill='black')
     im.save('scan.pdf',resolution=200)
