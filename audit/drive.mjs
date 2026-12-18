@@ -51,6 +51,7 @@ async function list(id,pageToken){
  if(keys.has(id))headers['X-Goog-Drive-Resource-Keys']=id+'/'+keys.get(id);
  for(let i=0;i<4;i++){
   if(++requests>1000)throw Error();
+  await new Promise(resolve=>setTimeout(resolve,350));
   let r;
   try{r=await fetch('https://www.googleapis.com/drive/v3/files?'+params,{headers,redirect:'error',signal:AbortSignal.timeout(20000)})}catch{}
   if(r?.ok){
@@ -58,7 +59,10 @@ async function list(id,pageToken){
    for(const f of p.files||[])if(f.resourceKey)keys.set(f.id,f.resourceKey);
    return p;
   }
-  if(r&&r.status!==429&&r.status<500)throw Error();
+  if(r&&r.status!==429&&r.status<500){
+   console.error('Drive HTTP '+r.status+' during inventory. Check API restrictions and public folder access.');
+   throw Error();
+  }
   await new Promise(resolve=>setTimeout(resolve,1000*2**i));
  }
  throw Error();
@@ -67,7 +71,7 @@ await check();
 if(process.env.DRIVE_PUBLIC_KEY){
  try{
   const result=await scan(list);
-  if(!result.files.size)throw Error();
+  if(!result.files.size){console.error('No files visible.');throw Error()}
   console.log('Metadata traversal completed. Publication disabled.');
  }catch{console.error('Drive read incomplete. All publication blocked.');process.exitCode=1}
 }else console.log('Drive NOT tested: missing DRIVE_PUBLIC_KEY. No publication.');
