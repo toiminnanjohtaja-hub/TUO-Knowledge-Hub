@@ -37,13 +37,13 @@ jobs:
           if not re.fullmatch(r'[A-Fa-f0-9]{32}', verification):
               raise SystemExit('Missing or invalid site verification value')
           src = Path('docs')
-          expected = {'.nojekyll', 'index.html', 'probe/index.html', 'sitemap.xml'}
+          expected = {'.nojekyll', 'index.html', 'probe/index.html', 'haku.html', 'sitemap.xml'}
           if any(p.is_symlink() for p in src.rglob('*')):
               raise SystemExit('Unexpected symlink')
           actual = {p.relative_to(src).as_posix() for p in src.rglob('*') if p.is_file()}
           if actual != expected:
               raise SystemExit('Unexpected files; test-only publication blocked')
-          for name in ('index.html', 'probe/index.html'):
+          for name in ('index.html', 'probe/index.html', 'haku.html'):
               html = (src / name).read_text(encoding='utf-8')
               if 'keinotekoi' not in html.lower() or 'testi' not in html.lower():
                   raise SystemExit('Synthetic-data label missing; publication blocked')
