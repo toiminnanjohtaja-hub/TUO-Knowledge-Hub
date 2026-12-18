@@ -1,0 +1,28 @@
+name: Drive inventory preflight
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['audit/**', '.github/workflows/drive-audit.yml']
+permissions:
+  contents: read
+concurrency:
+  group: read-only-drive-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Synthetic tests and optional read-only inventory
+        env:
+          DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
+        run: |
+          node audit/drive.mjs
+          if [ -z "$DRIVE_PUBLIC_KEY" ]; then
+            echo "::warning::Drive not connected. Only synthetic tests ran."
+            echo "Drive not connected. Synthetic tests only." >> "$GITHUB_STEP_SUMMARY"
+          fi
