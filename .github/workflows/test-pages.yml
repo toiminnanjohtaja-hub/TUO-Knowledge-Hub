@@ -1,0 +1,132 @@
+name: Publish synthetic test and notify IndexNow
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+permissions:
+  contents: read
+concurrency:
+  group: tuo-knowledge-test-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b
+      - name: Validate strictly synthetic test and prepare artifact
+        env:
+          INDEXNOW_TEST_KEY: ${{ secrets.INDEXNOW_TEST_KEY }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, re, shutil, tarfile
+          from pathlib import Path
+          key = os.environ.get('INDEXNOW_TEST_KEY', '')
+          if not re.fullmatch(r'[a-f0-9]{64}', key):
+              raise SystemExit('Missing or invalid verification key')
+          src = Path('docs')
+          expected = {'.nojekyll', 'index.html', 'probe/index.html', 'sitemap.xml'}
+          if any(p.is_symlink() for p in src.rglob('*')):
+              raise SystemExit('Unexpected symlink')
+          actual = {p.relative_to(src).as_posix() for p in src.rglob('*') if p.is_file()}
+          if actual != expected:
+              raise SystemExit('Unexpected files; test-only publication blocked')
+          for name in ('index.html', 'probe/index.html'):
+              html = (src / name).read_text(encoding='utf-8')
+              if 'keinotekois' not in html.lower() or 'testi' not in html.lower():
+                  raise SystemExit('Synthetic-data label missing; publication blocked')
+          temp = Path(os.environ['RUNNER_TEMP'])
+          site = temp / 'site'
+          shutil.copytree(src, site)
+          # IndexNow requires the proof to be retrievable over HTTPS.
+          # It grants no GitHub, Drive or Microsoft account access.
+          try:
+              (site / (key + '.txt')).write_text(key, encoding='ascii')
+              with tarfile.open(temp / 'artifact.tar', 'w', format=tarfile.GNU_FORMAT) as tar:
+                  tar.add(site, arcname='.')
+          except Exception:
+              raise SystemExit('Unable to prepare verified Pages artifact') from None
+          print('Validated test-only files; assembled Pages artifact')
+          PY
+      - name: Upload Pages artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 1
+          if-no-files-found: error
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy validated artifact
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
+  notify:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Verify published pages and submit test URLs
+        env:
+          INDEXNOW_TEST_KEY: ${{ secrets.INDEXNOW_TEST_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, time
+          from urllib.request import Request, urlopen
+          from urllib.error import HTTPError, URLError
+          key = os.environ.get('INDEXNOW_TEST_KEY', '')
+          if not re.fullmatch(r'[a-f0-9]{64}', key):
+              raise SystemExit('Missing or invalid verification key')
+          base = 'https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/'
+          urls = [base, base + 'probe/']
+          proof = base + key + '.txt'
+          def ready():
+              try:
+                  for url in urls:
+                      with urlopen(Request(url, headers={'User-Agent':'TUO-Test-Publisher/1.0'}), timeout=12) as res:
+                          if res.status != 200 or 'keinotekois' not in res.read(100000).decode('utf-8').lower():
+                              return False
+                  with urlopen(Request(proof, headers={'User-Agent':'TUO-Test-Publisher/1.0'}), timeout=12) as res:
+                      return res.status == 200 and res.read(256).decode('ascii').strip() == key
+              except Exception:
+                  return False
+          for i in range(6):
+              if ready():
+                  print('Two public HTML pages and ownership proof verified')
+                  break
+              if i == 5:
+                  raise SystemExit('Published pages or proof could not be verified')
+              time.sleep(5)
+          data = json.dumps({'host':'toiminnanjohtaja-hub.github.io','key':key,'keyLocation':proof,'urlList':urls}).encode('utf-8')
+          for i in range(4):
+              try:
+                  req = Request('https://api.indexnow.org/indexnow', data=data, headers={'Content-Type':'application/json; charset=utf-8','User-Agent':'TUO-Test-Publisher/1.0'}, method='POST')
+                  with urlopen(req, timeout=15) as res:
+                      status = res.status
+              except HTTPError as e:
+                  status = e.code
+              except (URLError, TimeoutError, OSError):
+                  status = 0
+              if status in (200, 202):
+                  print(f'IndexNow accepted test URL submission: HTTP {status}. Indexing is NOT verified.')
+                  break
+              if i == 3 or (status not in (0, 429) and not 500 <= status <= 599):
+                  raise SystemExit(f'IndexNow submission failed: HTTP {status or "connection error"}')
+              time.sleep(5 * (i + 1))
+          PY
