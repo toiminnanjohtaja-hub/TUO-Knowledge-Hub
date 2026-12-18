@@ -1,4 +1,5 @@
-// Only check the magic bytes of one public PDF; never print or retain its data.
+import {createHash} from 'node:crypto';
+// Verify a bounded public PDF stream against Drive metadata. Never store or log content.
 const base='https://www.googleapis.com/drive/v3/files';
 const headers={'X-Goog-Api-Key':process.env.DRIVE_PUBLIC_KEY};
 let budget=70;
@@ -24,18 +25,23 @@ try{
   const h=forFile(folder);
   let pageToken;
   do{
-   const p=new URLSearchParams({q:"'"+folder.id+"' in parents and trashed=false",fields:'nextPageToken,incompleteSearch,files(id,mimeType,resourceKey,capabilities(canDownload))',pageSize:'1000',supportsAllDrives:'true',includeItemsFromAllDrives:'true'});
+   const p=new URLSearchParams({q:"'"+folder.id+"' in parents and trashed=false",fields:'nextPageToken,incompleteSearch,files(id,size,md5Checksum,mimeType,resourceKey,capabilities(canDownload))',pageSize:'1000',supportsAllDrives:'true',includeItemsFromAllDrives:'true'});
    if(pageToken)p.set('pageToken',pageToken);
    const data=await (await request(base+'?'+p,h)).json();
    if(data.incompleteSearch)throw Error();
-   const pdf=data.files.find(f=>f.mimeType==='application/pdf'&&f.capabilities?.canDownload!==false);
+   const pdf=data.files.find(f=>f.mimeType==='application/pdf'&&f.capabilities?.canDownload===true&&+f.size>0&&+f.size<=4000000&&f.md5Checksum);
    if(pdf){
-    const res=await request(base+'/'+pdf.id+'?alt=media&supportsAllDrives=true',{...forFile(pdf),Range:'bytes=0-4'});
-    const reader=res.body.getReader();
-    const first=await reader.read();
-    await reader.cancel();
-    if(Buffer.from(first.value).subarray(0,5).toString()!=='%PDF-')throw Error();
-    console.log('TEST RESULT passed public PDF media header only');
+    const res=await request(base+'/'+pdf.id+'?alt=media&supportsAllDrives=true',forFile(pdf));
+    const hash=createHash('md5');
+    let bytes=0;
+    for await(const part of res.body){
+     if(!bytes&&Buffer.from(part).subarray(0,5).toString()!=='%PDF-')throw Error();
+     bytes+=part.length;
+     if(bytes>+pdf.size)throw Error();
+     hash.update(part);
+    }
+    if(bytes!==+pdf.size||hash.digest('hex')!==pdf.md5Checksum)throw Error();
+    console.log('TEST RESULT passed full public PDF stream, length and Drive checksum');
     ok=true;break;
    }
    queue.push(...data.files.filter(f=>f.mimeType==='application/vnd.google-apps.folder'));
