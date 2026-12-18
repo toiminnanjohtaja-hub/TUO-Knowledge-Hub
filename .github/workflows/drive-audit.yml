@@ -1,5 +1,7 @@
 name: Drive inventory preflight
 on:
+  schedule:
+    - cron: '23 2,8,14,20 * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -21,8 +23,9 @@ jobs:
         env:
           DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
         run: |
-          node audit/drive.mjs
           if [ -z "$DRIVE_PUBLIC_KEY" ]; then
-            echo "::warning::Drive not connected. Only synthetic tests ran."
-            echo "Drive not connected. Synthetic tests only." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Missing Drive credential. Inventory not performed."
+            exit 1
           fi
+          node audit/drive.mjs
+          echo "Read-only inventory completed at $(date -u +%FT%TZ). No files published." >> "$GITHUB_STEP_SUMMARY"
