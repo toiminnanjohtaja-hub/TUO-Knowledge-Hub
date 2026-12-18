@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
+      - '.github/workflows/test-pages.yml'
 permissions:
   contents: read
 concurrency:
@@ -24,6 +25,7 @@ jobs:
       - name: Validate strictly synthetic test and prepare artifact
         env:
           INDEXNOW_TEST_KEY: ${{ secrets.INDEXNOW_TEST_KEY }}
+          BING_SITE_VERIFICATION: ${{ secrets.BING_SITE_VERIFICATION }}
         run: |
           python3 - <<'PY'
           import os, re, shutil, tarfile
@@ -31,6 +33,9 @@ jobs:
           key = os.environ.get('INDEXNOW_TEST_KEY', '')
           if not re.fullmatch(r'[a-f0-9]{64}', key):
               raise SystemExit('Missing or invalid verification key')
+          verification = os.environ.get('BING_SITE_VERIFICATION', '')
+          if not re.fullmatch(r'[A-Fa-f0-9]{32}', verification):
+              raise SystemExit('Missing or invalid site verification value')
           src = Path('docs')
           expected = {'.nojekyll', 'index.html', 'probe/index.html', 'sitemap.xml'}
           if any(p.is_symlink() for p in src.rglob('*')):
@@ -45,6 +50,13 @@ jobs:
           temp = Path(os.environ['RUNNER_TEMP'])
           site = temp / 'site'
           shutil.copytree(src, site)
+          index = site / 'index.html'
+          html = index.read_text(encoding='utf-8')
+          if html.count('</head>') != 1 or 'msvalidate.01' in html:
+              raise SystemExit('Cannot add webmaster site proof safely')
+          # Public proof required by Bing, never an account authentication token.
+          tag = '<meta name="msvalidate.01" content="' + verification + '">'
+          index.write_text(html.replace('</head>', tag + '\n</head>'), encoding='utf-8')
           # IndexNow requires the proof to be retrievable over HTTPS.
           # It grants no GitHub, Drive or Microsoft account access.
           try:
@@ -85,6 +97,7 @@ jobs:
       - name: Verify published pages and submit test URLs
         env:
           INDEXNOW_TEST_KEY: ${{ secrets.INDEXNOW_TEST_KEY }}
+          BING_SITE_VERIFICATION: ${{ secrets.BING_SITE_VERIFICATION }}
         run: |
           python3 - <<'PY'
           import json, os, re, time
@@ -96,11 +109,17 @@ jobs:
           base = 'https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/'
           urls = [base, base + 'probe/']
           proof = base + key + '.txt'
+          verification = os.environ.get('BING_SITE_VERIFICATION', '')
+          if not re.fullmatch(r'[A-Fa-f0-9]{32}', verification):
+              raise SystemExit('Missing or invalid site verification value')
           def ready():
               try:
                   for url in urls:
                       with urlopen(Request(url, headers={'User-Agent':'TUO-Test-Publisher/1.0'}), timeout=12) as res:
-                          if res.status != 200 or 'keinotekoi' not in res.read(100000).decode('utf-8').lower():
+                          html = res.read(100000).decode('utf-8')
+                          if res.status != 200 or 'keinotekoi' not in html.lower():
+                              return False
+                          if url == base and ('msvalidate.01' not in html or verification not in html):
                               return False
                   with urlopen(Request(proof, headers={'User-Agent':'TUO-Test-Publisher/1.0'}), timeout=12) as res:
                       return res.status == 200 and res.read(256).decode('ascii').strip() == key
