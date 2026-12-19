@@ -2,7 +2,9 @@
 
 ## Käytössä oleva rajaus
 
-Pages sisältää vain testisivut. Drive inventory preflight lukee metatiedot kuuden tunnin välein UTC-ajassa. Haku voi viivästyä. Onnistunut ajo tarkoittaa, että API:lta saatiin epätyhjä luettelo ja näkyvät kansiot käytiin läpi. Se ei todista kaikkien kansioiden näkyvyyttä, sisällön laatua tai julkaisulupaa. Tietoja ei siirretä Pagesiin. Muutosvertailu on testattu malliaineistolla. Tilannekuvaa ei säilytetä ajojen välillä.
+Pages sisältää vain testisivut. Drive inventory preflight lukee metatiedot kuuden tunnin välein UTC-ajassa. Haku voi viivästyä. Onnistunut ajo tarkoittaa, että API:lta saatiin epätyhjä luettelo ja näkyvät kansiot käytiin läpi. Se ei todista kaikkien kansioiden näkyvyyttä, sisällön laatua tai julkaisulupaa. Tietoja ei siirretä Pagesiin. GitHub Actions säilyttää seitsemän päivää vertailutunnisteita artefaktissa tuo-inventory-v1. Julkisen projektin artefakti voi olla ulkopuolisten luettavissa. Tiedostonimet, Drive-tunnukset, asiakirjasisältö ja avaimet eivät sisälly siihen. Vertailutunnisteet ovat pseudonyymejä ja mahdollistavat muutosten seuraamisen. Lokissa näkyvät vain koontimäärät.
+
+Ensimmäinen ajo muodostaa vertailupohjan. Seuraava ajo näyttää lisäykset (added), muutokset (changed) ja näkyvistä poistuneet kohteet (no-longer-visible). Viimeksi mainittu voi johtua myös oikeuden perumisesta tai siirrosta. Tarkistus ei tunnista kaikkia jakamisasetusten muutoksia. Vajaa API-vastaus keskeyttää ajon. Seitsemän päivän katkon jälkeen vertailu alkaa uudesta lähtötilanteesta. Kun vaihdat Drive-avaimen, poista aiemmat tuo-inventory-v1-artefaktit tai odota niiden vanhenemista ennen vertailun jatkamista, sillä vanhojen tunnisteiden aitoutta ei voi uudella avaimella varmistaa.
 
 ## Häiriötilanne
 
