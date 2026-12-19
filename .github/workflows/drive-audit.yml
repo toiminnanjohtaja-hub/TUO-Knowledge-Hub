@@ -8,6 +8,7 @@ on:
     paths: ['audit/**', '.github/workflows/drive-audit.yml']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: read-only-drive-audit
   cancel-in-progress: false
@@ -19,8 +20,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Synthetic tests and optional read-only inventory
+      - name: Verify Drive inventory and compare opaque snapshots
         env:
+          GH_TOKEN: ${{ github.token }}
           DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
         run: |
           if [ -z "$DRIVE_PUBLIC_KEY" ]; then
@@ -29,3 +31,11 @@ jobs:
           fi
           node audit/drive.mjs
           echo "Read-only inventory completed at $(date -u +%FT%TZ). No files published." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save opaque snapshot for the next run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tuo-inventory-v1
+          path: inventory.json
+          retention-days: 7
+          if-no-files-found: error
