@@ -41,6 +41,14 @@ async function check(){
  const second=await scan(async()=>({files:[{...doc,version:'2'},{...doc,id:'b',capabilities:{canDownload:false}},{...doc,id:'d'}]}));
  assert.deepEqual(delta(first.files,second.files),{changed:['a','b'],added:['d'],removed:['c']});
  await assert.rejects(scan(async()=>({incompleteSearch:true,files:[]})));
+ const moved=await scan(async()=>({files:[doc]}));
+ assert.deepEqual(delta(first.files,moved.files),{changed:['a'],added:[],removed:['b','c']});
+ const same=await scan(async()=>({files:[doc]}));
+ assert.deepEqual(delta(moved.files,same.files),{changed:[],added:[],removed:[]});
+ const cyclic=await scan(async()=>({files:[{id:root,mimeType:folder},{...doc,trashed:true}]}));
+ assert.equal(cyclic.pages,1);
+ assert.equal(cyclic.files.size,0);
+ console.log('TEST RESULT passed move, unchanged, cycle and trash tests');
  console.log('Synthetic metadata checks passed. Publication disabled.');
 }
 let requests=0;
