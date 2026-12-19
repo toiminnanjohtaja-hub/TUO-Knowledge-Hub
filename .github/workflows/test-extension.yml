@@ -1,0 +1,36 @@
+name: Check live extension feed
+on:
+  workflow_dispatch:
+  push:
+    paths: ['extension/**','.github/workflows/test-extension.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          node --input-type=module <<'JS'
+          import vm from 'node:vm';
+          import {readFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          const context={chrome:{runtime:{onMessage:{addListener(){}}}},fetch,AbortSignal};
+          const build=vm.runInNewContext(readFileSync('extension/source.js','utf8')+';build',context);
+          let result;
+          for(let n=0;n<12;n++){
+            try{result=await build();break}catch{await new Promise(r=>setTimeout(r,15000))}
+          }
+          assert.ok(result);
+          const sources=result.split('LÄHDE ').length-1;
+          console.log('TEST RESULT sources',sources,'passages',result.split('[s. ').length-1,'characters',result.length);
+          assert.ok(sources>=2);
+          for(const data of [{checked:1,documents:[{}]},{checked:Math.floor(Date.now()/1000),documents:[]},{checked:Math.floor(Date.now()/1000),documents:[{source:'https://example.com'}]}]){
+            context.fetch=async()=>Response.json(data);
+            await assert.rejects(build());
+          }
+          console.log('TEST RESULT invalid, empty and stale feeds rejected');
+          JS
