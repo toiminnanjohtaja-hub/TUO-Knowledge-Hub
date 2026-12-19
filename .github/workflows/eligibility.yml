@@ -1,0 +1,17 @@
+name: Test version and publication policy
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['policy/**', '.github/workflows/eligibility.yml']
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: node policy/eligibility.mjs
