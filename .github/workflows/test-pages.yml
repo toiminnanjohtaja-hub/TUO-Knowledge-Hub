@@ -8,6 +8,8 @@ on:
     paths:
       - 'docs/**'
       - 'review/feed.py'
+      - 'review/bank.py'
+      - 'review/allow.json'
       - '.github/workflows/test-pages.yml'
 permissions:
   contents: read
@@ -19,7 +21,7 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -34,7 +36,9 @@ jobs:
       - name: Read verified Drive passages
         env:
           DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
-        run: python3 review/feed.py
+        run: |
+          python3 review/bank.py
+          python3 review/feed.py
       - name: Validate synthetic fixtures and prepare artifact
         env:
           INDEXNOW_TEST_KEY: ${{ secrets.INDEXNOW_TEST_KEY }}
@@ -64,6 +68,7 @@ jobs:
           site = temp / 'site'
           shutil.copytree(src, site)
           shutil.copyfile(temp / 'material.json',site / 'material.json')
+          shutil.copyfile(temp / 'bank.json',site / 'bank.json')
           index = site / 'index.html'
           html = index.read_text(encoding='utf-8')
           if html.count('</head>') != 1 or 'msvalidate.01' in html:
