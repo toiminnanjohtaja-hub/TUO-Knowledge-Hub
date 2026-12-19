@@ -1,10 +1,13 @@
-name: Publish synthetic test and notify IndexNow
+name: Publish verified excerpts and synthetic test
 on:
+  schedule:
+    - cron: '51 2,8,14,20 * * *'
   workflow_dispatch:
   push:
     branches: [main]
     paths:
       - 'docs/**'
+      - 'review/feed.py'
       - '.github/workflows/test-pages.yml'
 permissions:
   contents: read
@@ -22,7 +25,17 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b
-      - name: Validate strictly synthetic test and prepare artifact
+      - name: Prepare PDF reader
+        run: |
+          if ! command -v pdftotext; then
+            sudo apt-get -o Acquire::Retries=3 update -qq
+            sudo apt-get install -y --no-install-recommends poppler-utils
+          fi
+      - name: Read verified Drive passages
+        env:
+          DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
+        run: python3 review/feed.py
+      - name: Validate synthetic fixtures and prepare artifact
         env:
           INDEXNOW_TEST_KEY: ${{ secrets.INDEXNOW_TEST_KEY }}
           BING_SITE_VERIFICATION: ${{ secrets.BING_SITE_VERIFICATION }}
@@ -50,6 +63,7 @@ jobs:
           temp = Path(os.environ['RUNNER_TEMP'])
           site = temp / 'site'
           shutil.copytree(src, site)
+          shutil.copyfile(temp / 'material.json',site / 'material.json')
           index = site / 'index.html'
           html = index.read_text(encoding='utf-8')
           if html.count('</head>') != 1 or 'msvalidate.01' in html:
@@ -146,6 +160,7 @@ jobs:
               if i == 5:
                   raise SystemExit('Published pages or proof could not be verified')
               time.sleep(5)
+          if os.environ.get("GITHUB_EVENT_NAME") == "schedule": raise SystemExit(0)
           data = json.dumps({'host':'toiminnanjohtaja-hub.github.io','key':key,'keyLocation':proof,'urlList':urls}).encode('utf-8')
           for i in range(4):
               try:
