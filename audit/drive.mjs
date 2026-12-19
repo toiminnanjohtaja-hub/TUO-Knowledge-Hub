@@ -6,8 +6,9 @@ const shortcut='application/vnd.google-apps.shortcut';
 export async function scan(list){
  const queue=[root],seen=new Set(), files=new Map();
  let blocked=0, pages=0;
- for(const id of queue){
-  if(seen.has(id)) continue;
+ while(queue.length){
+ await Promise.all(queue.splice(0,5).map(async id=>{
+  if(seen.has(id)) return;
   seen.add(id);
   let pageToken;
   do {
@@ -19,10 +20,11 @@ export async function scan(list){
     if(f.trashed)continue;
     if(f.mimeType===shortcut){blocked++;continue}
     if(f.mimeType===folder){queue.push(f.id);continue}
-    files.set(f.id,JSON.stringify([f.version,f.modifiedTime,f.mimeType,f.capabilities?.canDownload]));
+    files.set(f.id,JSON.stringify([id,f.version,f.modifiedTime,f.mimeType,f.capabilities?.canDownload]));
    }
    pageToken=p.nextPageToken;
   }while(pageToken)
+ }))
  }
  return {files,blocked,pages};
 }
@@ -72,6 +74,10 @@ if(process.env.DRIVE_PUBLIC_KEY){
  try{
   const result=await scan(list);
   if(!result.files.size){console.error('No files visible.');throw Error()}
+  if(process.env.GH_TOKEN){
+   console.log('Checking previous snapshot');
+   await (await import('../lib/inventory.mjs')).persist(result,delta);
+  }
   console.log('Metadata traversal completed. Publication disabled.');
  }catch{console.error('Drive read incomplete. All publication blocked.');process.exitCode=1}
 }else console.log('Drive NOT tested: missing DRIVE_PUBLIC_KEY. No publication.');
