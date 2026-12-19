@@ -57,6 +57,20 @@ jobs:
           # Public proof required by Bing, never an account authentication token.
           tag = '<meta name="msvalidate.01" content="' + verification + '">'
           index.write_text(html.replace('</head>', tag + '\n</head>'), encoding='utf-8')
+          # Deterministic API fixture built only from the two validated synthetic HTML records.
+          import json
+          records = []
+          for path, label, prefix in [('index.html','Safiiripolku','SAFIIRI'), ('probe/index.html','Koivuportti','KOIVU')]:
+              page = (src / path).read_text(encoding='utf-8')
+              code = re.findall(r'tarkistustunnus on <strong>(' + prefix + r'-[A-Z]{2,12}-[0-9]{5})</strong>', page)
+              number = re.findall(r'lukuarvo on <strong>([0-9]{1,6})</strong>', page)
+              version = re.findall(r'<dt>Versio</dt><dd>(A[0-9]+)</dd>',page)
+              if len(code) != 1 or len(number) != 1 or len(version) != 1:
+                  raise SystemExit('Invalid synthetic record')
+              records.append(dict(name=label, code=code[0], value=int(number[0]), version=version[0], source='https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/'+path[:-10]))
+          if records[0]['version'] != records[1]['version']:
+              raise SystemExit('Mixed versions blocked. Update both fixtures in a single commit.')
+          (site / 'test.json').write_text(json.dumps(dict(synthetic=True,records=records)), encoding='utf-8')
           # IndexNow requires the proof to be retrievable over HTTPS.
           # It grants no GitHub, Drive or Microsoft account access.
           try:
