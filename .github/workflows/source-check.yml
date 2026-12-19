@@ -1,0 +1,26 @@
+name: Live source search acceptance
+on:
+  schedule:
+    - cron: '41 2,8,14,20 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['review/source_check.py', '.github/workflows/source-check.yml']
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          if ! command -v pdftotext; then
+            sudo apt-get -o Acquire::Retries=3 update -qq
+            sudo apt-get install -y --no-install-recommends poppler-utils
+          fi
+      - run: python3 review/source_check.py
+        env:
+          DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
