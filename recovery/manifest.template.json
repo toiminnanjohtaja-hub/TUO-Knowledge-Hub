@@ -1,0 +1,8 @@
+{
+  "manifest_version":3,
+  "name":"TUO Knowledge Test – lähdeote",
+  "version":"0.3.0",
+  "host_permissions":["https://toiminnanjohtaja-hub.github.io/*"],
+  "background":{"service_worker":"source.js"},
+  "content_scripts":[{"matches":["https://copilot.cloud.microsoft/chat/agent/REPLACE_WITH_TEST_AGENT_ID*"],"js":["draft.js"]}]
+}
