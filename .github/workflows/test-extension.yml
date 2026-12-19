@@ -1,12 +1,17 @@
 name: Check live extension feed
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ['Publish verified excerpts and synthetic test']
+    branches: [main]
+    types: [completed]
   push:
-    paths: ['extension/**','.github/workflows/test-extension.yml']
+    paths: ['extension/**']
 permissions:
   contents: read
 jobs:
   verify:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -24,7 +29,7 @@ jobs:
           for(let n=0;n<12;n++){
             try{result=await build();break}catch{await new Promise(r=>setTimeout(r,15000))}
           }
-          assert.ok(result);
+          assert.ok(result,'Pages feed not available or rejected by source.js');
           const sources=result.split('LÄHDE ').length-1;
           console.log('TEST RESULT sources',sources,'passages',result.split('[s. ').length-1,'characters',result.length);
           assert.ok(sources>=2);
