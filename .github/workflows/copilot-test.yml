@@ -15,6 +15,24 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 copilot/build.py
+      - name: Validate Microsoft app and declarative agent schemas
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install -y --no-install-recommends python3-jsonschema
+          /usr/bin/python3 - <<'PY'
+          import json, zipfile, urllib.request, jsonschema
+          with zipfile.ZipFile("TUO-Knowledge-API-Test.zip") as z:
+              for name in ['manifest.json','agent.json']:
+                  obj=json.loads(z.read(name))
+                  assert obj['$schema'].startswith('https://developer.microsoft.com/json-schemas/')
+                  with urllib.request.urlopen(obj['$schema'],timeout=25) as f:
+                      schema=json.load(f)
+                  validator=jsonschema.validators.validator_for(schema)(schema)
+                  errors=list(validator.iter_errors(obj))
+                  for e in errors: print(name, e.message[:250])
+                  assert not errors
+                  print('TEST RESULT schema passed',name)
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: TUO-API-test-package
