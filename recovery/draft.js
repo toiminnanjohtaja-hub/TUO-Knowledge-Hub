@@ -19,7 +19,7 @@ async function intercept(e){
   if(e.key!=='Enter'||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||!box.contains(e.target))return;
  }else if(!send()?.contains(e.target))return;
  const q=clean(box.innerText);
- if(idx!==0&&!/^TUO\?\s/i.test(q))return;
+
  if(!q||q.includes('TUO | Tarkistettu')||q.includes('TUO-haku ei löytänyt'))return;
  e.preventDefault();e.stopImmediatePropagation();
  if(busy)return;
@@ -28,7 +28,15 @@ async function intercept(e){
  try{
   const result=await chrome.runtime.sendMessage({question:q.replace(/^TUO\?\s+/i,'')});
   if(location.href!==url||!box.isConnected||clean(box.innerText)!==q||!document.hasFocus())return;
-  if(result==null)throw Error();
+  if(result==null&&idx===0)throw Error();
+  if(result==null)note('TUO-haku ei vastannut. Normaalit agenttilähteet käytössä.');
+  if(!result&&idx!==0&&!/^TUO\?\s/i.test(q)){
+   await new Promise(resolve=>setTimeout(resolve,400));
+   if(location.href!==url||!box.isConnected||clean(box.innerText)!==q||!document.hasFocus())return;
+   const b=send();
+   if(b&&!b.disabled)b.click();else note('Ei TUO-osumia. Tarkista luonnos.');
+   return;
+  }
   const context=result?result.replace(/Kysymys:\s*$/,''):'TUO-haku ei löytänyt osumia tarkistetuista otteista. Kerro tästä rajauksesta.';
   box.focus();
   const nodes=[...box.querySelectorAll('[data-lexical-text]')].filter(n=>!n.closest('[aria-hidden=true]')&&n.lastChild?.nodeType===3);
