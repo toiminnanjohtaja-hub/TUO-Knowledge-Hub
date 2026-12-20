@@ -3,7 +3,7 @@ import os, json, urllib.request, urllib.parse, time, re, subprocess, hashlib, hm
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 key=os.environ.pop('DRIVE_PUBLIC_KEY')
-MAX_REQUESTS=500
+MAX_REQUESTS=800
 limit=MAX_REQUESTS
 MAX_BYTES=512*1024*1024
 remaining_bytes=MAX_BYTES
@@ -39,7 +39,7 @@ def get(f,query,media=False,export=False):
             if downloading:media_calls+=1
             else:metadata_calls+=1
             start=max(time.monotonic(),next_request,cooldown_until)
-            next_request=start+(1.15 if downloading else 0.4)
+            next_request=start+(1.25 if downloading else 0.55)
         time.sleep(max(0,start-time.monotonic()))
         with lock:
             if blocked:raise DriveBlocked()
@@ -93,7 +93,7 @@ def children(batch):
         if r.get('incompleteSearch') or not isinstance(r.get('files'),list):raise ValueError('incomplete list')
         # Google may omit parent IDs from anonymously shared metadata. The
         # query itself is the authorization scope; if a parent is present, reject
-        # unrelated results. Multi-parent results also receive a live parity check.
+        # unrelated results.
         if any(f.get('parents') and not ids.intersection(f['parents']) for f in r['files']):raise ValueError('unexpected parent')
         out.extend(r['files'])
         token=r.get('nextPageToken')
@@ -132,29 +132,12 @@ def walk():
     queue=[dict(id=root)]
     seen={root}
     files={}
-    verified_batch=False
-    use_batch=True
+    # The live anonymous API rejects OR-combined parents with
+    # insufficientFilePermissions. Do not retry that operation or seek broader
+    # scopes. Use the already-authorized per-folder listing only.
     while queue:
-        batch,queue=(queue[:12],queue[12:]) if use_batch else (queue[:1],queue[1:])
-        try:
-            rows=children(batch)
-            if not verified_batch and len(batch)>1:
-                sample=batch[:2]
-                check=children(sample)
-                independent=[f for p in sample for f in children([p])]
-                if {f['id'] for f in check}!={f['id'] for f in independent}:
-                    print('::warning::Multi-parent query returned incomplete results; using single-parent listing.')
-                    use_batch=False
-                    rows=[f for p in batch for f in children([p])]
-                else:
-                    verified_batch=True
-                    print('TEST RESULT multi-parent enumeration matches individual enumeration')
-        except urllib.error.HTTPError as e:
-            # Only a malformed multi-parent query may fall back to individual lists.
-            # Permission, quota and HTML traffic blocks never trigger alternate requests.
-            if e.code!=400 or len(batch)==1:raise
-            use_batch=False
-            rows=[f for p in batch for f in children([p])]
+        parent=queue.pop(0)
+        rows=children([parent])
         for f in rows:
             if f['id'] in seen:continue
             seen.add(f['id'])
