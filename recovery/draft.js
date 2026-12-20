@@ -1,5 +1,5 @@
 const matches=chrome.runtime.getManifest().content_scripts[0].matches.map(x=>x.slice(0,-1));
-const here=()=>matches.includes(location.origin+location.pathname);
+const here=()=>matches.some(base=>location.origin+location.pathname.split('/conversation/')[0]===base);
 const clean=s=>s.replace(/[\u200b\u200c]/g,'').trim();
 const send=()=>document.querySelector('button[aria-label="Lähetä"],button[aria-label="Send"],button[aria-label="Lähetä viesti"],button[data-testid="submit-button"]');
 let busy=false;
@@ -28,12 +28,17 @@ async function intercept(e){
   if(result==null)throw Error();
   const context=result?result.replace(/Kysymys:\s*$/,''):'TUO-haku ei löytänyt osumia tarkistetuista otteista. Kerro tästä rajauksesta.';
   box.focus();
-  const range=document.createRange();range.selectNodeContents(box);range.collapse(false);
+  const nodes=[...box.querySelectorAll('[data-lexical-text]')].filter(n=>!n.closest('[aria-hidden=true]')&&n.lastChild?.nodeType===3);
+  const end=nodes.at(-1)?.lastChild;
+  if(!end)throw Error();
+  const range=document.createRange();range.setStart(end,end.length);range.collapse(true);
   const sel=getSelection();sel.removeAllRanges();sel.addRange(range);
-  const suffix=' | '+context;
+  const suffix=' | '+context.trim();
+  await new Promise(resolve=>requestAnimationFrame(resolve));
+  if(location.href!==url||!document.hasFocus()||!box.isConnected||clean(box.innerText)!==q||!box.contains(sel.anchorNode))return;
   if(!document.execCommand('insertText',false,suffix))throw Error();
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-  if(location.href!==url||!box.isConnected||!document.hasFocus()||clean(box.innerText)!==q+suffix)return note('Tarkista luonnos ennen lähettämistä.');
+  if(location.href!==url||!box.isConnected||!document.hasFocus()||clean(box.innerText)!==clean(q+suffix))return note('Tarkista luonnos ennen lähettämistä.');
   const button=send();
   if(!button||button.disabled)return note('Otteet lisätty. Tarkista luonnos ja lähetä.');
   button.click();
