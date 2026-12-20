@@ -2,11 +2,13 @@ const endpoint='https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/bank.js
 function rank(documents,question){
  const words=s=>s.toLowerCase().normalize('NFC').match(/[a-zåäö0-9]+/g)||[];
  const terms=[...new Set(words(question).filter(w=>w.length>=4&&!['mikä','mitä','miten','mitkä','milloin','miksi','kuinka','kerro','ovat','sekä','mukaan','tuon','anna','lähde','lähteet','sivu'].includes(w)))];
+ const ids=terms.filter(t=>/[a-zåäö]/.test(t)&&/[0-9]/.test(t));
  const hits=[];
  for(const d of documents){
   const title=words(d.title);
   for(const p of d.passages){
    const body=words(p.text);
+   if(ids.length&&!ids.some(id=>title.includes(id)||body.includes(id)))continue;
    let score=0,matched=0;
    for(const t of terms){
     const same=w=>w===t||(!/\d/.test(t)&&t.length>=6&&w.startsWith(t.slice(0,Math.max(7,t.length-5))));
