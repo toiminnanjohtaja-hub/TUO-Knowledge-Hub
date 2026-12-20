@@ -52,3 +52,21 @@ class Extraction(unittest.TestCase):
             self.assertEqual(json.loads(zlib.decompress(AESGCM(aes).decrypt(nonce,cipher,b'fixture:1:content'))),data)
             with self.assertRaises(InvalidTag):AESGCM(aes).decrypt(nonce,cipher,b'fixture:2:content')
         finally:wordindex.pub=prior
+
+    def test_scanned_image_ocr(self):
+        # Create a completely synthetic PDF using built-in Helvetica,
+        # render to a raster image, then test genuine multilingual OCR.
+        content=b'BT /F1 30 Tf 50 700 Td (TUO OCR TESTI 2027) Tj ET'
+        objects=[b'<< /Type /Catalog /Pages 2 0 R >>',b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',b'<< /Length '+str(len(content)).encode()+b' >>\nstream\n'+content+b'\nendstream']
+        data=b'%PDF-1.4\n';offsets=[]
+        for i,obj in enumerate(objects,1):
+            offsets.append(len(data));data+=str(i).encode()+b' 0 obj\n'+obj+b'\nendobj\n'
+        xref=len(data);data+=b'xref\n0 6\n0000000000 65535 f \n'
+        data+=b''.join(('%010d 00000 n \n'%x).encode() for x in offsets)
+        data+=b'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+str(xref).encode()+b'\n%%EOF\n'
+        self.assertIn('TUO OCR TESTI 2027',extract_data(data,PDF)[1][0])
+        raster=run(['pdftoppm','-singlefile','-scale-to','2300','-png','-'],data)
+        status,pages=extract_data(raster,'image/png')
+        self.assertEqual(status,'ocr-readable')
+        self.assertIn('OCR',pages[0])
+        self.assertIn('2027',pages[0])
