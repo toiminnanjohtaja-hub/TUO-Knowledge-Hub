@@ -1,0 +1,20 @@
+name: Offline Drive sync regression
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'review/search.py'
+      - 'checks/test_sync.py'
+      - '.github/workflows/sync-regression.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: /usr/bin/python3 -m unittest discover -s checks -p test_sync.py -v
