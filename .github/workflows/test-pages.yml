@@ -7,7 +7,8 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
-      - 'review/indexer.py'
+      - 'review/search.py'
+      - 'review/wordindex.py'
       - 'review/topics.py'
       - 'review/allow.json'
       - '.github/workflows/test-pages.yml'
@@ -37,7 +38,7 @@ jobs:
         env:
           DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
         run: |
-          python3 review/indexer.py
+          /usr/bin/python3 review/search.py
           python3 - <<'PY'
           import json, os, pathlib
           temp = pathlib.Path(os.environ['RUNNER_TEMP'])
