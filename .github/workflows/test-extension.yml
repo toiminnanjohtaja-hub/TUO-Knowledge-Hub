@@ -6,7 +6,7 @@ on:
     branches: [main]
     types: [completed]
   push:
-    paths: ['extension/**']
+    paths: ['extension/**', '.github/workflows/test-extension.yml']
 permissions:
   contents: read
 jobs:
@@ -33,6 +33,17 @@ jobs:
           const sources=result.split('LÄHDE ').length-1;
           console.log('TEST RESULT sources',sources,'passages',result.split('[s. ').length-1,'characters',result.length);
           assert.ok(sources>=2);
+          for(const [q,expected] of [['Mihin opintoraha sidotaan?','eläkeindeksiin'],['Mikä on opiskelijakunnan kotipaikka?','Turku'],['Mitä tapahtumasektorin palavereista sanotaan 2026?','vakinaistamalla']]){
+            const out=await build(q);
+            assert.ok(out.includes(expected)&&out.length<result.length);
+            console.log('TEST RESULT query',q,'characters',out.length);
+          }
+          assert.equal(await build('xyzzyqwerty'),'');
+          const docs=Array.from({length:1700},(_,i)=>({source:'https://drive.google.com/file/d/exampletest'+i+'/view',title:'Testi',revision:'1',passages:[{text:i===1699?'Harvinainen osuma':'Muu teksti',page:1}]}));
+          context.fetch=async()=>Response.json({checked:Math.floor(Date.now()/1000),documents:docs});
+          const last=await build('harvinainen');
+          assert.ok(last.includes('exampletest1699')&&!last.includes('Muu teksti'));
+          console.log('TEST RESULT synthetic 1700 sources',last.length);
           for(const data of [{checked:1,documents:[{}]},{checked:Math.floor(Date.now()/1000),documents:[]},{checked:Math.floor(Date.now()/1000),documents:[{source:'https://example.com'}]}]){
             context.fetch=async()=>Response.json(data);
             await assert.rejects(build());
