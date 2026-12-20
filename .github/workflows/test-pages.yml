@@ -7,7 +7,8 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
-      - 'review/scan.py'
+      - 'review/indexer.py'
+      - 'review/topics.py'
       - 'review/allow.json'
       - '.github/workflows/test-pages.yml'
 permissions:
@@ -36,7 +37,7 @@ jobs:
         env:
           DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
         run: |
-          python3 review/scan.py
+          python3 review/indexer.py
           python3 - <<'PY'
           import json, os, pathlib
           temp = pathlib.Path(os.environ['RUNNER_TEMP'])
@@ -75,6 +76,8 @@ jobs:
           shutil.copytree(src, site)
           shutil.copyfile(temp / 'material.json',site / 'material.json')
           shutil.copyfile(temp / 'bank.json',site / 'bank.json')
+          if (temp / 'topics.json').is_file():
+              shutil.copyfile(temp / 'topics.json',site / 'topics.json')
           index = site / 'index.html'
           html = index.read_text(encoding='utf-8')
           if html.count('</head>') != 1 or 'msvalidate.01' in html:
