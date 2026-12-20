@@ -1,3 +1,15 @@
+if(typeof importScripts==='function')importScripts('local-key.js');
+const unpack=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
+let privateKey;
+async function readWords(d,id,keys){
+ if(!d.words||typeof localSearchKey==='undefined')return {};
+ const [wrap,iv,cipher]=d.words;
+ privateKey??=crypto.subtle.importKey('jwk',localSearchKey,{name:'RSA-OAEP',hash:'SHA-256'},false,['decrypt']);
+ if(!keys.has(wrap))keys.set(wrap,crypto.subtle.decrypt({name:'RSA-OAEP'},await privateKey,unpack(wrap)).then(raw=>crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt'])));
+ const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:unpack(iv),additionalData:new TextEncoder().encode(id+':'+d.v)},await keys.get(wrap),unpack(cipher));
+ const stream=new Blob([plain]).stream().pipeThrough(new DecompressionStream('deflate'));
+ return new Response(stream).json();
+}
 const endpoint='https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/bank.json';
 function rank(documents,question){
  const words=s=>s.toLowerCase().normalize('NFC').match(/[a-zåäö0-9]+/g)||[];
@@ -32,23 +44,28 @@ async function lookup(q,stamp,excluded){
  const words=q.toLowerCase().match(/[a-zåäö0-9-]+/g)||[];
  if(words.some(w=>/[a-zåäö]/.test(w)&&/\d/.test(w)))return [];
  const requested=vocabulary.map((t,i)=>words.some(w=>w===t||w.startsWith(t)||t.length>=8&&w.startsWith(t.slice(0,-2)))?i:-1).filter(i=>i>=0);
- if(!requested.length)return [];
+ const wanted=[...new Set(words.filter(w=>/^[a-zåäö]{4,40}$/.test(w)&&!'mikä mitä missä mistä miten milloin miksi kuinka löydä anna kerro löytyykö lähde lähteet sivu sivut linkit mukaan tätä tuon ovat tietoa koskee tietoja'.split(' ').includes(w)))].slice(0,20);
+ if(!requested.length&&(!wanted.length||typeof localSearchKey==="undefined"))return [];
  const res=await fetch(endpoint.replace('bank.json','topics.json'),{cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(15000)});
  if(!res.ok)throw Error();
  const index=await res.json();
  if(Math.abs(index.checked-stamp)>5||!Number.isSafeInteger(index.checked)||JSON.stringify(index.terms)!==JSON.stringify(vocabulary))throw Error();
- const hits=[];
+ const hits=[],keys=new Map();
  for(const [id,d] of Object.entries(index.records)){
   if(!/^[a-zA-Z0-9_-]{10,100}$/.test(id)||!Number.isSafeInteger(d.ts)||d.ts>stamp+5||stamp-d.ts>129600)continue;
   const url='https://drive.google.com/file/d/'+id+'/view';
   if(excluded.has(url))continue;
-  let best=[];
-  for(const [page,tags] of Object.entries(d.hits)){
+  let best=[],score=0;
+  const rows=wanted.length?await readWords(d,id,keys):{};
+  for(const [page,tags] of Object.entries({...rows,...d.hits})){
    if(!/^[1-9][0-9]{0,3}$/.test(page))continue;
-   const labels=requested.filter(i=>tags.includes(i)).map(i=>vocabulary[i]);
-   if(labels.length>best.length)best=labels,best.page=page;
+   const labels=requested.filter(i=>d.hits[page]?.includes(i)).map(i=>vocabulary[i]);
+   const tokens=new Set((rows[page]||'').split(' '));
+   const exact=wanted.filter(w=>tokens.has(w)).length;
+   const weight=labels.length*2+exact*3;
+   if(weight>score){best=labels;best.page=page;score=weight;}
   }
-  if(best.length)hits.push({score:best.length,text:best.join(', ')+(d.pdf?' s. '+best.page:' (Word)')+' '+url});
+  if(score)hits.push({score,text:(best.join(', ')||'Sanahaku')+(d.pdf?' s. '+best.page:' (Word)')+' '+url});
  }
  hits.sort((a,b)=>b.score-a.score);
  return hits.slice(0,3).map(x=>x.text);
