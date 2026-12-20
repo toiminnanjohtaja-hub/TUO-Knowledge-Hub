@@ -15,6 +15,7 @@ on:
       - '.github/workflows/test-pages.yml'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: tuo-knowledge-test-pages
   cancel-in-progress: false
@@ -39,6 +40,34 @@ jobs:
         run: |
           /usr/bin/python3 -m unittest discover -s checks -p test_finalis.py
           node extension/finalis-test.mjs
+      - name: Recover recent verified-version encrypted caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=github-pages&per_page=5" --jq '.artifacts[] | select(.expired==false and .size_in_bytes<20000000) | .id' || true)
+          for id in $ids; do
+            case "$id" in *[!0-9]*) continue;; esac
+            zip="$RUNNER_TEMP/recover-$id.zip"
+            if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$zip"; then
+              python3 - "$zip" "$id" <<'PY'
+          import sys, pathlib, os, zipfile, tarfile, io
+          path=pathlib.Path(sys.argv[1])
+          try:
+              with zipfile.ZipFile(path) as archive:
+                  member=archive.getinfo('artifact.tar')
+                  if member.file_size>120_000_000: raise ValueError()
+                  with tarfile.open(fileobj=io.BytesIO(archive.read(member))) as tar:
+                      record=next(x for x in tar.getmembers() if x.name in ('./topics.json','topics.json'))
+                      if not record.isfile() or record.size>96_000_000:raise ValueError()
+                      data=tar.extractfile(record).read()
+              (path.parent/('recover-topics-'+sys.argv[2]+'.json')).write_bytes(data)
+          except (ValueError, KeyError, StopIteration, zipfile.BadZipFile, tarfile.TarError, OSError):
+              print('Prior artifact cache unavailable; continue safely.')
+          PY
+            fi
+            rm -f -- "$zip"
+          done
       - name: Read verified Drive passages
         env:
           DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
