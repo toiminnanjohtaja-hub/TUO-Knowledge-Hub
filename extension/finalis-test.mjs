@@ -13,9 +13,9 @@ async function seal(value,aad){
  const iv=crypto.getRandomValues(new Uint8Array(12));
  return [wrap,b64(iv),b64(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:new TextEncoder().encode(aad)},key,deflateSync(JSON.stringify(value))))];
 }
-const stamp=Math.floor(Date.now()/1000),records={};
+const stamp=Math.floor(Date.now()/1000),records={},sealedRecords={};
 const doc={title:'Testi',source:'https://drive.google.com/file/d/testapproved0000/view',revision:'1',passages:[{page:1,text:'Erillinen hyväksytty lähde.'}]};
-const context={chrome:{runtime:{onMessage:{addListener(){}}}},crypto,TextEncoder,Uint8Array,atob,Blob,Response,DecompressionStream,localSearchKey,AbortSignal,fetch:async(url)=>Response.json(url.endsWith('bank.json')?{checked:stamp,documents:[doc]}:{checked:stamp,terms,records})};
+const context={chrome:{runtime:{onMessage:{addListener(){}}}},crypto,TextEncoder,Uint8Array,atob,Blob,Response,DecompressionStream,localSearchKey,AbortSignal,fetch:async(url)=>Response.json(url.endsWith('bank.json')?{checked:stamp,documents:[doc]}:{checked:stamp,terms,records,sealedRecords})};
 const {build,queryTerms,selectPassages,vocabulary:terms}=vm.runInNewContext(readFileSync('extension/source.js','utf8')+'\n;({build,queryTerms,selectPassages,vocabulary})',context);
 const keys=[];
 for(let i=0;i<100;i++){
@@ -43,3 +43,10 @@ assert.ok(!selectPassages({title:'Koe',pages:{'1':['salasana '+keys[0]]}},queryT
 assert.ok(selectPassages({title:'Koe',pages:{'1':['talousarvio sisältää menot']}},queryTerms('budjetti'),{}).length);
 assert.ok(selectPassages({title:'Koe',pages:{'1':['jäsenmaksu sisältää etuja']}},queryTerms('jäsenmaksusta'),{}).length);
 console.log('PASS encrypted end-to-end search, source links, changed record, deletion, privacy, synonyms and Finnish inflection');
+
+const opaque='a'.repeat(64),privateId='privatefixture001';
+sealedRecords[opaque]={v:'2',ts:stamp,opaque:true,kind:'image/png',status:'ocr-readable',words:await seal({id:privateId,pdf:false,hits:{'1':[]},rows:{'1':'sateenkaarikoe'}},opaque+':2'),content:await seal({title:'Kuvitteellinen kuva',pages:{'1':['sateenkaarikoe sisältää tunnisteen OPAL'] }},opaque+':2:content')};
+assert.ok(!JSON.stringify(sealedRecords).includes(privateId));
+const privateResult=await build('sateenkaarikoe');assert.ok(privateResult.includes('OPAL')&&privateResult.includes(privateId)&&privateResult.includes('OCR'));
+delete sealedRecords[opaque];assert.ok(!(await build('sateenkaarikoe')).includes('OPAL'));
+console.log('PASS opaque source identifiers and encrypted OCR passage lifecycle');
