@@ -12,6 +12,8 @@ on:
       - 'review/wordindex.py'
       - 'review/topics.py'
       - 'review/allow.json'
+      - 'checks/test_sync.py'
+      - 'checks/test_finalis.py'
       - '.github/workflows/test-pages.yml'
 permissions:
   contents: read
@@ -39,6 +41,7 @@ jobs:
       - name: Synthetic extraction and search acceptance
         run: |
           /usr/bin/python3 -m unittest discover -s checks -p test_finalis.py
+          /usr/bin/python3 -m unittest discover -s checks -p test_sync.py
           node extension/finalis-test.mjs
       - name: Recover recent verified-version encrypted caches
         env:
@@ -151,7 +154,7 @@ jobs:
         with:
           name: github-pages
           path: ${{ runner.temp }}/artifact.tar
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
   deploy:
     needs: build
@@ -215,8 +218,8 @@ jobs:
               health=json.loads(res.read(100000))
           if abs(time.time()-health['checked'])>3600 or health['inventory']<=0 or health['indexed']<=0:
               raise SystemExit('Published sync health is absent or stale')
-          print('Verified actual sync state, indexed=',health['indexed'],'encrypted content=',health['content'])
-          if any(k.startswith('http-403') or k.startswith('http-429') for k in health['counts']):
+          print('Verified actual sync state, indexed=',health['indexed'],'encrypted content=',health['content'],'metadata requests=',health.get('metadata_requests'),'media requests=',health.get('media_requests'))
+          if health.get('blocked') or any(k.startswith(('http-403','http-429','http-5')) or k=='drive-circuit-open' for k in health['counts']):
               raise SystemExit('Drive download failures require investigation; healthy records were retained')
           if os.environ.get("GITHUB_EVENT_NAME") == "schedule": raise SystemExit(0)
           data = json.dumps({'host':'toiminnanjohtaja-hub.github.io','key':key,'keyLocation':proof,'urlList':urls}).encode('utf-8')
