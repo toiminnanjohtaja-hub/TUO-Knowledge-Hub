@@ -27,7 +27,7 @@ def get(f,query,media=False):
             if e.code==403:
                 try: reason=json.loads(e.read(8192))['error']['errors'][0]['reason']
                 except Exception:reason='unknown'
-                if reason not in ('rateLimitExceeded','userRateLimitExceeded','downloadQuotaExceeded','dailyLimitExceeded','quotaExceeded','forbidden','insufficientFilePermissions','fileNotDownloadable','cannotDownloadFile','accessNotConfigured'):reason='other'
+                if not isinstance(reason,str) or not re.fullmatch('[a-zA-Z][a-zA-Z0-9_]{1,48}',reason) or reason==key: reason='other'
                 e.safe_reason=reason
                 if reason not in ('rateLimitExceeded','userRateLimitExceeded') or attempt==2:raise
                 time.sleep(5*(attempt+1))
@@ -140,7 +140,7 @@ def main():
     # Keep the approved set current and rotate other download checks over a day.
     approved=[g for g in ordered if any(x['id'] in catalog for x in g)]
     rest=ordered[len(approved):]
-    ordered=ordered if os.environ.get("TUO_FULL_AUDIT")=="1" else approved+[g for g in rest if int(hashlib.sha256(g[0]['id'].encode()).hexdigest(),16)%4==int(time.time()//21600)%4]
+    ordered=sorted(ordered,key=lambda g:hashlib.sha256(g[0]['id'].encode()).digest()) if os.environ.get("TUO_FULL_AUDIT")=="1" else approved+[g for g in rest if int(hashlib.sha256(g[0]['id'].encode()).hexdigest(),16)%4==int(time.time()//21600)%4]
     counts['deferred']=sum(map(len,groups.values()))-sum(map(len,ordered))
     with ThreadPoolExecutor(3) as pool:
         for status,n,doc in pool.map(process,ordered):
