@@ -1,76 +1,121 @@
 """Public Drive read-only sync. Only reviewed spans are plaintext; other safe chunks are encrypted for the local extension."""
-import os, json, urllib.request, urllib.parse, time, re, subprocess, hashlib, hmac, unicodedata, sys
+import os, json, urllib.request, urllib.parse, time, re, subprocess, hashlib, hmac, unicodedata, sys, random
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 key=os.environ.pop('DRIVE_PUBLIC_KEY')
-limit=1000
+MAX_REQUESTS=500
+limit=MAX_REQUESTS
+MAX_BYTES=512*1024*1024
+remaining_bytes=MAX_BYTES
 lock=Lock()
 next_request=0.0
 cooldown_until=0.0
+blocked=False
+run_started=time.monotonic()
+metadata_calls=0
+media_calls=0
+class DriveBlocked(Exception): pass
+class TransferBudgetExhausted(Exception): pass
 class RequestBudgetExhausted(Exception): pass
 class RetryExhausted(Exception):
     def __init__(self,status):self.status=status
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args): return None
 def get(f,query,media=False,export=False):
-    global limit,next_request,cooldown_until
+    global limit,next_request,cooldown_until,blocked,remaining_bytes,metadata_calls,media_calls
     assert re.fullmatch('[a-zA-Z0-9_-]+',f['id'])
+    downloading=media and (export or query.get('alt')=='media')
     url='https://www.googleapis.com/drive/v3/files'+('/'+f['id']+('/export' if export else '') if media else '')+'?'+urllib.parse.urlencode(query)
     h={'X-Goog-Api-Key':key}
-    if f.get('resourceKey'): h['X-Goog-Drive-Resource-Keys']=f['id']+'/'+f['resourceKey']
+    resources=f.get('_resourceKeys') or ([f['id']+'/'+f['resourceKey']] if f.get('resourceKey') else [])
+    if resources:h['X-Goog-Drive-Resource-Keys']=','.join(resources)
     last_status='network'
     for attempt in range(3):
-        # Respect shared server limits across workers, including temporary blocks.
         with lock:
+            if blocked:raise DriveBlocked()
             if limit<=0:raise RequestBudgetExhausted()
+            if downloading and remaining_bytes<24000000:raise TransferBudgetExhausted()
             limit-=1
-            now=time.monotonic()
-            start=max(now,next_request,cooldown_until)
-            next_request=start+0.65
-        time.sleep(max(0,start-time.monotonic())+attempt**2)
+            if downloading:media_calls+=1
+            else:metadata_calls+=1
+            start=max(time.monotonic(),next_request,cooldown_until)
+            next_request=start+(1.15 if downloading else 0.4)
+        time.sleep(max(0,start-time.monotonic()))
+        with lock:
+            if blocked:raise DriveBlocked()
         try:
             with urllib.request.build_opener(NoRedirect).open(urllib.request.Request(url,headers=h),timeout=18) as res:
                 b=res.read(24000001)
-                if len(b)>24000000: raise ValueError()
+                if downloading:
+                    with lock:remaining_bytes-=len(b)
+                if len(b)>24000000:raise ValueError()
                 return b if media else json.loads(b)
         except urllib.error.HTTPError as e:
             last_status='http-'+str(e.code)
+            retryable=e.code==429 or e.code>=500
             if e.code==403:
                 raw_error=e.read(16384)
                 try:
                     error=json.loads(raw_error)['error']
                     reason=next((x.get('reason') for x in error.get('errors',[])+error.get('details',[]) if x.get('reason')),error.get('status','jsonUnknown'))
-                except Exception:reason='html' if b'<html' in raw_error.lower() else 'unstructured'
+                except Exception:
+                    # An HTML rejection is not the documented quota JSON.
+                    reason='html' if b'<html' in raw_error.lower() else 'unstructured'
                 if reason in ('PERMISSION_DENIED','html','unstructured','jsonUnknown'):
-                    for token,label in [(b'quota','quota'),(b'rate limit','rateLimit'),(b'unusual traffic','unusualTraffic'),(b'too many','tooMany'),(b'permission','permission'),(b'automated queries','automatedQueries')]:
-                        if token in raw_error.lower():
-                            reason+='_'+label
-                            break
-                if not isinstance(reason,str) or not re.fullmatch('[a-zA-Z][a-zA-Z0-9_]{1,48}',reason) or reason==key: reason='other'
+                    for token,label in [(b'automated queries','automatedQueries'),(b'unusual traffic','unusualTraffic'),(b'quota','quota'),(b'rate limit','rateLimit'),(b'too many','tooMany'),(b'permission','permission')]:
+                        if token in raw_error.lower():reason+='_'+label;break
+                if not isinstance(reason,str) or not re.fullmatch('[a-zA-Z][a-zA-Z0-9_]{1,48}',reason) or reason==key:reason='other'
                 e.safe_reason=reason
-                if 'automatedQueries' in reason or 'unusualTraffic' in reason:
-                    # No alternate endpoint, identity, network or bypass. Cool down and defer.
-                    with lock:cooldown_until=max(cooldown_until,time.monotonic()+30)
+                if reason.startswith('html') or 'automatedQueries' in reason or 'unusualTraffic' in reason:
+                    # Stop all further network calls in this run. Recheck next scheduled run.
+                    with lock:blocked=True
                     raise
-                if reason not in ('rateLimitExceeded','userRateLimitExceeded') or attempt==2:raise
-                time.sleep(5*(attempt+1))
-            elif e.code<500 and e.code!=429: raise
-            else:
-                value=e.headers.get('Retry-After','')
-                pause=min(60,int(value)) if value.isdigit() else 5*(attempt+1)
-                with lock:cooldown_until=max(cooldown_until,time.monotonic()+pause)
-                if attempt==2:raise
-        except OSError:last_status='network'
+                retryable=reason in ('rateLimitExceeded','userRateLimitExceeded')
+            if not retryable or attempt==2:raise
+            value=e.headers.get('Retry-After','')
+            pause=max(2**(attempt+1)+random.random(),min(120,int(value)) if value.isdigit() else 0)
+            with lock:cooldown_until=max(cooldown_until,time.monotonic()+pause)
+        except OSError:
+            last_status='network'
+            with lock:cooldown_until=max(cooldown_until,time.monotonic()+2**(attempt+1)+random.random())
     raise RetryExhausted(last_status)
-def children(f):
-    opts=dict(q="'"+f['id']+"' in parents and trashed=false",supportsAllDrives='true',includeItemsFromAllDrives='true',pageSize=1000,fields='nextPageToken,incompleteSearch,files(id,name,version,mimeType,resourceKey,size,md5Checksum,modifiedTime,parents,shortcutDetails(targetId,targetMimeType,targetResourceKey),capabilities(canDownload))')
-    out=[]
+
+def children(batch):
+    ids={f['id'] for f in batch}
+    if not ids or not all(re.fullmatch('[a-zA-Z0-9_-]+',k) for k in ids):raise ValueError('invalid parent')
+    q='('+' or '.join("'"+k+"' in parents" for k in sorted(ids))+') and trashed=false'
+    refs=[f['id']+'/'+f['resourceKey'] for f in batch if f.get('resourceKey')]
+    opts=dict(q=q,supportsAllDrives='true',includeItemsFromAllDrives='true',pageSize=1000,fields='nextPageToken,incompleteSearch,files(id,name,version,mimeType,resourceKey,size,md5Checksum,modifiedTime,parents,shortcutDetails(targetId,targetMimeType,targetResourceKey),capabilities(canDownload))')
+    out=[];tokens=set()
     while True:
-        r=get(f,opts)
-        if r.get('incompleteSearch'): raise ValueError()
+        r=get(dict(id=batch[0]['id'],_resourceKeys=refs),opts)
+        if r.get('incompleteSearch') or not isinstance(r.get('files'),list):raise ValueError('incomplete list')
+        if any(not ids.intersection(f.get('parents',[])) for f in r['files']):raise ValueError('unexpected parent')
         out.extend(r['files'])
-        if not r.get('nextPageToken'):return out
-        opts['pageToken']=r['nextPageToken']
+        token=r.get('nextPageToken')
+        if not token:return out
+        if token in tokens:raise ValueError('repeated page token')
+        tokens.add(token);opts['pageToken']=token
+
+def eligible_cached(f,v,now):
+    # Drive version represents every server-side file change. The new complete
+    # anonymous inventory also verifies current membership and download capability.
+    return bool(f and isinstance(f.get('version'),str) and f['version'].isdigit() and f.get('version')==v.get('v') and f.get('capabilities',{}).get('canDownload') and not f.get('resourceKey') and isinstance(v.get('ts'),int) and 0<=now-v['ts']<=14*86400)
+
+def refresh_verified(v,now):
+    # Timestamp of metadata revalidation is distinct from extraction timestamp.
+    return dict(v,extracted=v.get('extracted',v['ts']),ts=now)
+
+def outcome_due(f,previous,now):
+    if not previous or previous.get('v')!=f.get('version'):return True
+    return now>=previous.get('next',0)
+
+def next_outcome(f,status,now):
+    if status in ('empty','screened-no-full-text','restricted-or-large','parser-failed','review','mismatch','verification-failed','partial'):wait=7*86400
+    elif status.startswith(('http-403','http-429','http-5')) or status in ('network','timeout','request-budget','transfer-budget','drive-circuit-open','time-budget'):wait=5*3600
+    else:wait=30*86400
+    return dict(v=f.get('version',''),status=status,next=now+wait)
+
 def fold(s):
     return ''.join(x for x in unicodedata.normalize('NFKD',s.casefold()) if not unicodedata.combining(x))
 
@@ -83,16 +128,30 @@ def walk():
     queue=[dict(id=root)]
     seen={root}
     files={}
-    with ThreadPoolExecutor(5) as pool:
-        while queue:
-            batch,queue=queue[:5],queue[5:]
-            for rows in pool.map(children,batch):
-                for f in rows:
-                    if f['id'] in seen:continue
-                    seen.add(f['id'])
-                    if f['mimeType']=='application/vnd.google-apps.folder':queue.append(f)
-                    else:files[f['id']]=f
+    verified_batch=False
+    while queue:
+        batch,queue=queue[:12],queue[12:]
+        try:
+            rows=children(batch)
+            if not verified_batch and len(batch)>1:
+                sample=batch[:2]
+                check=children(sample)
+                independent=[f for p in sample for f in children([p])]
+                if {f['id'] for f in check}!={f['id'] for f in independent}:raise ValueError('multi-parent mismatch')
+                verified_batch=True
+                print('TEST RESULT multi-parent enumeration matches individual enumeration')
+        except urllib.error.HTTPError as e:
+            # Only a malformed multi-parent query may fall back to individual lists.
+            # Permission, quota and HTML traffic blocks never trigger alternate requests.
+            if e.code!=400 or len(batch)==1:raise
+            rows=[f for p in batch for f in children([p])]
+        for f in rows:
+            if f['id'] in seen:continue
+            seen.add(f['id'])
+            if f['mimeType']=='application/vnd.google-apps.folder':queue.append(f)
+            else:files[f['id']]=f
     if not files:raise ValueError()
+    print('TEST RESULT folders',len(seen)-len(files),'inventory requests',metadata_calls)
     return files
 pdf='application/pdf'
 word='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -110,6 +169,8 @@ def parse(f):
             if len(raw)!=int(f['size']) or hashlib.md5(raw).hexdigest()!=f.get('md5Checksum'):return 'mismatch',[]
         return extract_data(raw,mime)
     except urllib.error.HTTPError as e:return 'http-'+str(e.code)+'-'+getattr(e,'safe_reason',''),[]
+    except DriveBlocked:return 'drive-circuit-open',[]
+    except TransferBudgetExhausted:return 'transfer-budget',[]
     except RequestBudgetExhausted:return 'request-budget',[]
     except RetryExhausted as e:return e.status,[]
     except subprocess.TimeoutExpired:return 'timeout',[]
@@ -147,22 +208,26 @@ def main():
     docs=[]
     topics={}
     sealed={}
+    outcomes={}
+    now=int(time.time())
+    cached_docs={}
     def opaque(id):return hmac.new(key.encode(),('tuo-index-v1:'+id).encode(),hashlib.sha256).hexdigest()
     known={opaque(k):f for k,f in files.items()}
-    legacy=set(catalog)
     def merge_cache(old):
         if old.get('terms')!=terms:return
         def eligible(f,v):
-            return f and f.get('version')==v['v'] and f.get('capabilities',{}).get('canDownload') and not f.get('resourceKey') and 0<=time.time()-v['ts']<(432000 if f['mimeType'] in IMAGES else 129600)
+            return eligible_cached(f,v,now)
         for k,v in old.get('records',{}).items():
             f=files.get(k)
             if eligible(f,v) and f['mimeType'] in (PDF,word) and v['ts']>topics.get(k,{}).get('ts',0):
-                legacy.add(k)
                 topics[k]={a:b for a,b in v.items() if a!='content'}
         for k,v in old.get('sealedRecords',{}).items():
             f=known.get(k)
-            if eligible(f,v) and v['ts']>sealed.get(k,{}).get('ts',0):
+            if eligible(f,v) and v.get('extracted',v['ts'])>sealed.get(k,{}).get('extracted',sealed.get(k,{}).get('ts',0)):
                 sealed[k]=v
+        for k,v in old.get('outcomes',{}).items():
+            f=known.get(k)
+            if f and f.get('capabilities',{}).get('canDownload') and not f.get('resourceKey') and f.get('version')==v.get('v') and isinstance(v.get('next'),int) and 0<=v['next']<=now+31*86400 and v['next']>outcomes.get(k,{}).get('next',0):outcomes[k]=v
     try:
         req=urllib.request.Request('https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/topics.json?check='+str(int(time.time())))
         with urllib.request.build_opener(NoRedirect).open(req,timeout=15) as prev:
@@ -175,8 +240,28 @@ def main():
         try:
             if cache.stat().st_size<=96000000:merge_cache(json.loads(cache.read_text()))
         except Exception:print('Ignoring invalid historical cache')
-    print('TEST RESULT validated prior encrypted records',len(sealed))
-    diagnostics={k:dict(status='deferred' if opaque(k) not in sealed else sealed[opaque(k)].get('status','indexed'),title=f.get('name',''),kind=f['mimeType'],version=f.get('version',''),id=k) for k,f in files.items()}
+    # Previously reviewed plaintext may remain available during temporary download failures
+    # only when every individual excerpt still matches the explicit approved hash and the
+    # complete current inventory gives the same version and download capability.
+    def merge_bank(old):
+        for d in old.get('documents',[]):
+            m=re.fullmatch(r'https://drive.google.com/file/d/([a-zA-Z0-9_-]+)/view',d.get('source',''))
+            if not m:continue
+            k=m[1];f=files.get(k);cfg=catalog.get(k)
+            if not f or not cfg or f.get('version')!=d.get('revision') or not f.get('capabilities',{}).get('canDownload') or f.get('resourceKey') or cfg['title']!=d.get('title'):continue
+            found={hashlib.sha256(p['text'].encode()).hexdigest():p for p in d.get('passages',[]) if isinstance(p.get('page'),int) and p['page']>0 and isinstance(p.get('text'),str)}
+            if not found or any(tag not in cfg['hashes'] for tag in found):continue
+            if k=='1AOeItQmJZUX3AzRrQWoXUa5IUCvV3uft' and not set(list(cfg['hashes'])[-2:]).issubset(found):continue
+            cached_docs[k]=dict(title=cfg['title'],source=d['source'],revision=d['revision'],passages=[found[tag] for tag in cfg['hashes'] if tag in found])
+    try:
+        req=urllib.request.Request('https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/bank.json?check='+str(now))
+        with urllib.request.build_opener(NoRedirect).open(req,timeout=15) as prev:merge_bank(json.loads(prev.read(24000000)))
+    except Exception:print('No usable prior reviewed bank')
+    print('TEST RESULT validated prior encrypted records',len(sealed),'outcomes',len(outcomes))
+    # Only current authorized matching versions get a new validation timestamp.
+    topics={k:refresh_verified(v,now) for k,v in topics.items() if opaque(k) not in sealed}
+    sealed={k:refresh_verified(v,now) for k,v in sealed.items()}
+    diagnostics={k:dict(status=sealed[opaque(k)].get('status','indexed') if opaque(k) in sealed else outcomes.get(opaque(k),{}).get('status','deferred'),title=f.get('name',''),kind=f['mimeType'],version=f.get('version',''),id=k) for k,f in files.items()}
     for k,f in files.items():
         if f['mimeType'] not in SUPPORTED:diagnostics[k]['status']='unsupported-or-shortcut'
         elif f.get('resourceKey'):diagnostics[k]['status']='resource-key-held'
@@ -188,15 +273,18 @@ def main():
         if pages and f['id'] in catalog:
             try:doc=extract(f,pages)
             except Exception:status='verification-failed'
+        if doc is None and (status.startswith(('http-429','http-5','http-403-html')) or status in ('network','request-budget','transfer-budget','timeout','drive-circuit-open') or 'automatedQueries' in status or 'unusualTraffic' in status or 'rateLimitExceeded' in status or (status=='verification-failed' and blocked)):
+            doc=cached_docs.get(f['id'])
         # Unreviewed material remains encrypted in transit. Never output private-looking text.
         hits=classify(pages) if pages else {}
         for item in group:
             k=item['id']
             tag=opaque(k)
             diagnostics[k]['status']=status
-            transient= status in ('network','request-budget','timeout') or status.startswith(('http-429','http-5')) or any(x in status for x in ('automatedQueries','unusualTraffic','rateLimitExceeded','userRateLimitExceeded'))
+            outcomes[tag]=next_outcome(item,status,now)
+            transient= status in ('network','request-budget','transfer-budget','timeout','drive-circuit-open') or status.startswith(('http-429','http-5','http-403-html')) or any(x in status for x in ('automatedQueries','unusualTraffic','rateLimitExceeded','userRateLimitExceeded'))
             if transient and not pages:
-                # Reuse only an already filtered exact-version cache. Never renew its timestamp.
+                # Retain exact-version cache after current anonymous revalidation.
                 if tag in sealed or k in topics:diagnostics[k]['status']='cached-after-'+status
                 continue
             topics.pop(k,None)
@@ -205,59 +293,84 @@ def main():
                 aad=tag+':'+item['version']
                 safe=safe_chunks(item.get('name',''),pages)
                 rows={str(i):' '.join(sorted(set(re.findall(r'(?<![\w@.])[a-zåäö0-9]{4,40}(?![\w@.])',p.lower())))) for i,p in enumerate(pages[:2000],1) if p}
-                record=dict(v=item['version'],ts=int(time.time()),kind=item['mimeType'],status=status,opaque=True,words=seal.payload(dict(id=k,rows=rows,hits=hits,pdf=item['mimeType'] in (PDF,'application/vnd.google-apps.document','application/vnd.google-apps.presentation')),aad))
+                record=dict(v=item['version'],ts=int(time.time()),extracted=int(time.time()),kind=item['mimeType'],status=status,opaque=True,page_count=sum(bool(p) for p in pages),chunk_count=sum(map(len,safe.values())),words=seal.payload(dict(id=k,rows=rows,hits=hits,pdf=item['mimeType'] in (PDF,'application/vnd.google-apps.document','application/vnd.google-apps.presentation')),aad))
                 if safe:
                     record['content']=seal.payload(dict(title=item['name'],modified=item.get('modifiedTime',''),pages=safe),aad+':content')
                 sealed[tag]=record
                 diagnostics[k]['status']=status if safe else 'screened-no-full-text'
-                # Retain earlier public hint IDs only for backward compatibility.
-                if k in legacy and item['mimeType'] in (PDF,word):
-                    topics[k]=dict(v=item['version'],ts=record['ts'],pdf=item['mimeType']==PDF,hits=hits,words=seal(pages,k+':'+item['version']))
+                outcomes[tag]=next_outcome(item,diagnostics[k]['status'],now)
+                # A migrated record no longer needs duplicate public legacy identifier.
+                # Older not-yet-migrated hints remain available for compatibility.
         return status,len(group),doc
-    ordered=sorted(groups.values(),key=lambda g:not any(x['id'] in catalog for x in g))
-    # Keep the approved set current and rotate other download checks over a day.
-    approved=[g for g in ordered if any(x['id'] in catalog for x in g)]
-    rest=ordered[len(approved):]
-    shard=int(os.environ.get('TUO_SHARD',int(time.time()//21600)%4))
-    image_shard=int(time.time()//21600)%16
-    def bucket(g,mod):return int(hashlib.sha256(min(x['id'] for x in g).encode()).hexdigest(),16)%mod
-    # Newly modified documents take priority across the rotation. The isolated test fixture is always checked.
-    from datetime import datetime
-    def recent(g):
-        for f in g:
-            if f.get('name','').startswith('KEINOTEKOINEN FINALIS'):return True
-            try:
-                age=time.time()-datetime.fromisoformat(f['modifiedTime'].replace('Z','+00:00')).timestamp()
-                if 0<=age<86400 and opaque(f['id']) not in sealed:return True
-            except (KeyError,ValueError):pass
-        return False
-    urgent=[g for g in rest if recent(g)][:40]
-    urgent_ids={id(g) for g in urgent}
-    docs_due=[g for g in rest if id(g) not in urgent_ids and g[0]['mimeType'] not in IMAGES and bucket(g,4)==shard]
-    images_due=[g for g in rest if id(g) not in urgent_ids and g[0]['mimeType'] in IMAGES and bucket(g,16)==image_shard]
-    # Process changed/missing documents ahead of routine rechecks within a fixed request budget.
-    docs_due.sort(key=lambda g:all(opaque(x['id']) in sealed and sealed[opaque(x['id'])].get('content') for x in g))
-    images_due.sort(key=lambda g:all(opaque(x['id']) in sealed for x in g))
-    ordered=approved+urgent+docs_due[:200]+images_due[:95]
-    print('TEST RESULT shard',shard,'groups',len(ordered),'approved',len(approved))
-    counts['deferred']=sum(map(len,groups.values()))-sum(map(len,ordered))
-    with ThreadPoolExecutor(3) as pool:
-        for status,n,doc in pool.map(process,ordered):
-            counts[status]+=n
-            if doc:docs.append(doc)
+    # Filter out inaccessible documents before choosing representative or downloading.
+    eligible_groups=[]
+    for raw in groups.values():
+        g=[x for x in raw if x.get('capabilities',{}).get('canDownload') and not x.get('resourceKey')]
+        if g:eligible_groups.append(g)
+    groups=eligible_groups
+    approved=[g for g in groups if any(x['id'] in catalog for x in g)]
+    rest=[g for g in groups if not any(x['id'] in catalog for x in g)]
+    def due(g):
+        return any(outcome_due(f,outcomes.get(opaque(f['id'])),now) and (opaque(f['id']) not in sealed or not sealed[opaque(f['id'])].get('content') or sealed[opaque(f['id'])].get('status')=='partial' or now-sealed[opaque(f['id'])].get('extracted',0)>30*86400) for f in g)
+    def priority(g):
+        # New or changed eligible files first. Retry previously skipped material
+        # fairly, with documents prioritized over pictures.
+        return (not any(x.get('name','').startswith('KEINOTEKOINEN FINALIS') for x in g),g[0]['mimeType'] in IMAGES,min(outcomes.get(opaque(f['id']),{}).get('next',0) for f in g))
+    candidates=sorted((g for g in rest if due(g)),key=priority)
+    docs_due=[g for g in candidates if g[0]['mimeType'] not in IMAGES]
+    images_due=[g for g in candidates if g[0]['mimeType'] in IMAGES]
+    ordered=approved+docs_due[:160]+images_due[:60]
+    print('TEST RESULT groups',len(ordered),'approved',len(approved),'pending eligible',len(candidates))
+    counts['deferred']=sum(map(len,groups))-sum(map(len,ordered))
+    counts['restricted-or-resource-key']=sum(1 for f in files.values() if f['mimeType'] in SUPPORTED and (f.get('resourceKey') or not f.get('capabilities',{}).get('canDownload')))
+    # A single media worker prevents request bursts and ensures a traffic-block
+    # response immediately stops all remaining downloads.
+    for i,group in enumerate(ordered):
+        if blocked or time.monotonic()-run_started>27*60 or limit<=0 or remaining_bytes<24000000:
+            reason='drive-circuit-open' if blocked else 'transfer-budget' if remaining_bytes<24000000 else 'request-budget' if limit<=0 else 'time-budget'
+            for g in ordered[i:]:
+                for f in g:
+                    if f['id'] in cached_docs:docs.append(cached_docs[f['id']])
+                    tag=opaque(f['id'])
+                    diagnostics[f['id']]['status']='cached-after-'+reason if tag in sealed else reason
+                    outcomes[tag]=next_outcome(f,reason,now)
+                counts[reason]+=len(g)
+            break
+        status,n,doc=process(group)
+        counts[status]+=n
+        if doc:docs.append(doc)
     if any(k.startswith('http-403') for k in counts):print('::warning::Drive denied some downloads. Check aggregate reason counts.')
     if len(docs)<len(catalog):print('::warning::Some reviewed documents unavailable. Check source permissions and versions.')
+    if not docs:
+        raise ValueError('no approved verified source remains')
     print('TEST RESULT word indexes',sum(bool(v.get('words')) for v in topics.values()))
     print('TEST RESULT encrypted content documents',sum(bool(v.get('content')) for v in sealed.values()))
-    health=dict(checked=int(time.time()),inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=1000-limit,reviewed_sources=len(docs),reviewed_passages=sum(len(d['passages']) for d in docs))
+    health=dict(checked=int(time.time()),inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=MAX_REQUESTS-limit,metadata_requests=metadata_calls,media_requests=media_calls,download_bytes=MAX_BYTES-remaining_bytes,blocked=blocked,encrypted_pages_known=sum(v.get('page_count',0) for v in sealed.values()),encrypted_chunks_known=sum(v.get('chunk_count',0) for v in sealed.values()),diagnostic_counts=dict(Counter(v['status'] for v in diagnostics.values())),reviewed_sources=len(docs),reviewed_passages=sum(len(d['passages']) for d in docs))
     with open(os.path.join(outdir,'health.json'),'w') as stream:json.dump(health,stream,separators=(',',':'))
     print('TEST RESULT topic documents',len(topics),'pages',sum(len(v['hits']) for v in topics.values()))
     with open(os.path.join(outdir,'topics.json'),'w') as stream:
-        json.dump(dict(terms=terms,records=topics,sealedRecords=sealed,diagnostics=seal.payload(list(diagnostics.values()),'tuo-diagnostics-v1'),checked=int(time.time())),stream,separators=(',',':'))
+        json.dump(dict(terms=terms,records=topics,sealedRecords=sealed,outcomes=outcomes,diagnostics=seal.payload(list(diagnostics.values()),'tuo-diagnostics-v1'),checked=int(time.time())),stream,separators=(',',':'))
     print('TEST RESULT inventory',len(files),'distinct document groups',len(groups),'status',dict(counts))
     print('TEST RESULT reviewed sources',len(docs),'passages',sum(len(d['passages']) for d in docs))
     if 'TUO_SHARD' in os.environ and any(k.startswith('http-403') for k in counts):raise SystemExit('Drive download audit failed')
-    return sorted(docs,key=lambda d:d['title'])
+    return sorted({d['source']:d for d in docs}.values(),key=lambda d:d['title'])
+def acceptance():
+    # Pure checks run before contacting Drive.
+    t=2000000
+    f=dict(id='syntheticId',version='7',capabilities={'canDownload':True})
+    v=dict(v='7',ts=t-3600,content=['cipher'])
+    assert eligible_cached(f,v,t)
+    assert not eligible_cached(dict(f,version='8'),v,t)
+    assert not eligible_cached(dict(f,version=None),dict(v,v=None),t)
+    assert not eligible_cached(dict(f,capabilities={'canDownload':False}),v,t)
+    assert not eligible_cached(None,v,t)
+    assert not eligible_cached(dict(f,resourceKey='test'),v,t)
+    refreshed=refresh_verified(v,t)
+    assert refreshed['ts']==t and refreshed['extracted']==v['ts'] and refreshed['content']==v['content']
+    assert not outcome_due(f,next_outcome(f,'empty',t),t+60)
+    assert outcome_due(dict(f,version='8'),next_outcome(f,'empty',t),t+60)
+    print('TEST RESULT version cache, permission gates and retry eligibility PASS')
+acceptance()
 try:docs=main()
 except Exception:
     print('::error::Incomplete inventory. Keeping last successful deployment; client freshness checks remain active.')
