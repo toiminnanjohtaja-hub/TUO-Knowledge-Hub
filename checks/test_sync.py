@@ -9,7 +9,7 @@ NAMES={'RequestBudgetExhausted','RetryExhausted','DriveBlocked','TransferBudgetE
 CODE=compile(ast.Module(body=[node for node in TREE.body if isinstance(node,(ast.FunctionDef,ast.ClassDef)) and node.name in NAMES],type_ignores=[]),'review/search.py','exec')
 class Sync(unittest.TestCase):
     def setUp(self):
-        self.ns=dict(urllib=urllib,re=re,time=time,random=random,json=json,root='root',key='fake-key-only-for-offline-test',limit=20,remaining_bytes=100000000,lock=Lock(),next_request=0.0,cooldown_until=0.0,blocked=False,metadata_calls=0,media_calls=0)
+        self.ns=dict(urllib=urllib,re=re,time=time,random=random,json=json,root='root',key='fake-key-only-for-offline-test',limit=20,MAX_MEDIA_REQUESTS=48,remaining_bytes=100000000,lock=Lock(),next_request=0.0,cooldown_until=0.0,blocked=False,metadata_calls=0,media_calls=0)
         exec(CODE,self.ns)
     def test_multi_parent_pagination(self):
         calls=[]
@@ -89,6 +89,19 @@ class Sync(unittest.TestCase):
         with patch('urllib.request.build_opener') as opener:
             with self.assertRaises(self.ns['RequestBudgetExhausted']):self.ns['get'](dict(id='fixture'),{})
             opener.assert_not_called()
+    def test_media_budget_preserves_metadata_access(self):
+        self.ns['media_calls']=48
+        with patch('urllib.request.build_opener') as opener:
+            with self.assertRaises(self.ns['RequestBudgetExhausted']):self.ns['get'](dict(id='fixture'),dict(alt='media'),True)
+            opener.assert_not_called()
+        class Response:
+            def __enter__(self):return self
+            def __exit__(self,*args):return False
+            def read(self,n):return b'{"files":[]}'
+        class Opener:
+            def open(self,*args,**kwargs):return Response()
+        with patch('urllib.request.build_opener',return_value=Opener()),patch('time.sleep'):
+            self.assertEqual(self.ns['get'](dict(id='fixture'),{}),{'files':[]})
     def test_transfer_budget(self):
         self.ns['remaining_bytes']=0
         with patch('urllib.request.build_opener') as opener:
