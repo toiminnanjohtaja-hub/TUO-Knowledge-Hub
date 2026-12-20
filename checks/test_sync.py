@@ -1,0 +1,97 @@
+"""Exercise the actual sync functions in isolation without using Drive, keys or network."""
+import ast, io, json, os, random, re, time, urllib.request, urllib.parse, urllib.error, unittest
+from pathlib import Path
+from threading import Lock
+from unittest.mock import patch
+SOURCE=Path('review/search.py').read_text(encoding='utf-8')
+TREE=ast.parse(SOURCE)
+NAMES={'RequestBudgetExhausted','RetryExhausted','DriveBlocked','TransferBudgetExhausted','NoRedirect','get','children','walk','eligible_cached','refresh_verified','next_outcome','outcome_due'}
+CODE=compile(ast.Module(body=[node for node in TREE.body if isinstance(node,(ast.FunctionDef,ast.ClassDef)) and node.name in NAMES],type_ignores=[]),'review/search.py','exec')
+class Sync(unittest.TestCase):
+    def setUp(self):
+        self.ns=dict(urllib=urllib,re=re,time=time,random=random,json=json,root='root',key='fake-key-only-for-offline-test',limit=20,remaining_bytes=100000000,lock=Lock(),next_request=0.0,cooldown_until=0.0,blocked=False,metadata_calls=0,media_calls=0)
+        exec(CODE,self.ns)
+    def test_multi_parent_pagination(self):
+        calls=[]
+        def get(f,query):
+            calls.append(dict(query))
+            return {'files':[dict(id='x',parents=['a'])],'nextPageToken':'p2'} if len(calls)==1 else {'files':[dict(id='y',parents=['b'])]}
+        self.ns['get']=get
+        self.assertEqual([x['id'] for x in self.ns['children']([dict(id='a'),dict(id='b')])],['x','y'])
+        self.assertEqual(calls[0]['q'],"('a' in parents or 'b' in parents) and trashed=false")
+        self.assertEqual(calls[1]['pageToken'],'p2')
+    def test_foreign_parent(self):
+        self.ns['get']=lambda f,q:{'files':[dict(id='x',parents=['unrelated'])]}
+        with self.assertRaises(ValueError):self.ns['children']([dict(id='a')])
+    def test_incomplete(self):
+        self.ns['get']=lambda f,q:{'files':[],'incompleteSearch':True}
+        with self.assertRaises(ValueError):self.ns['children']([dict(id='a')])
+    def test_repeated_token(self):
+        self.ns['get']=lambda f,q:{'files':[],'nextPageToken':'same'}
+        with self.assertRaises(ValueError):self.ns['children']([dict(id='a')])
+    def test_nested_inventory(self):
+        folder='application/vnd.google-apps.folder'
+        tree={'root':[dict(id='a',mimeType=folder),dict(id='b',mimeType=folder)],'a':[dict(id='c',mimeType=folder),dict(id='x',mimeType='text/plain')],'b':[dict(id='y',mimeType='text/plain')],'c':[dict(id='z',mimeType='text/plain')]}
+        self.ns['children']=lambda batch:[x for f in batch for x in tree[f['id']]]
+        self.assertEqual(set(self.ns['walk']()),{'x','y','z'})
+    def test_cache_permission_version_and_timestamp(self):
+        f=dict(version='7',capabilities={'canDownload':True})
+        v=dict(v='7',ts=1000,content=['opaque'])
+        ok=self.ns['eligible_cached']
+        self.assertTrue(ok(f,v,2000))
+        for bad in [None,dict(version='8',capabilities={'canDownload':True}),dict(f,resourceKey='k'),dict(f,capabilities={'canDownload':False})]:self.assertFalse(ok(bad,v,2000))
+        renewed=self.ns['refresh_verified'](v,2000)
+        self.assertEqual(renewed['extracted'],1000)
+        self.assertEqual(renewed['ts'],2000)
+        self.assertEqual(renewed['content'],v['content'])
+    def test_failed_version_retry(self):
+        f=dict(version='7')
+        outcome=self.ns['next_outcome'](f,'empty',1000)
+        due=self.ns['outcome_due']
+        self.assertFalse(due(f,outcome,1001))
+        self.assertTrue(due(dict(version='8'),outcome,1001))
+        self.assertTrue(due(f,outcome,1000+7*86400))
+    def test_traffic_circuit_does_not_retry(self):
+        error=urllib.error.HTTPError('https://www.googleapis.com/',403,'forbidden',{},io.BytesIO(b'<html>automated queries</html>'))
+        class Opener:
+            def open(self,*args,**kwargs):raise error
+        with patch('urllib.request.build_opener',return_value=Opener()) as opener,patch('time.sleep'):
+            with self.assertRaises(urllib.error.HTTPError):self.ns['get'](dict(id='fixture'),dict(alt='media'),True)
+            self.assertTrue(self.ns['blocked'])
+            with self.assertRaises(self.ns['DriveBlocked']):self.ns['get'](dict(id='fixture'),dict(alt='media'),True)
+            self.assertEqual(opener.call_count,1)
+    def test_permission_denial_does_not_retry(self):
+        error=urllib.error.HTTPError('https://www.googleapis.com/',403,'forbidden',{},io.BytesIO(b'{"error":{"errors":[{"reason":"insufficientFilePermissions"}]}}'))
+        class Opener:
+            def open(self,*args,**kwargs):raise error
+        with patch('urllib.request.build_opener',return_value=Opener()) as opener,patch('time.sleep'):
+            with self.assertRaises(urllib.error.HTTPError):self.ns['get'](dict(id='fixture'),dict(alt='media'),True)
+            self.assertFalse(self.ns['blocked'])
+            self.assertEqual(opener.call_count,1)
+    def test_rate_limit_retry(self):
+        class Response:
+            def __enter__(self):return self
+            def __exit__(self,*args):return False
+            def read(self,n):return b'{"files":[]}'
+        class Opener:
+            n=0
+            def open(self,*args,**kwargs):
+                self.n+=1
+                if self.n==1:raise urllib.error.HTTPError('https://www.googleapis.com/',429,'limited',{'Retry-After':'5'},io.BytesIO(b'{}'))
+                return Response()
+        o=Opener()
+        with patch('urllib.request.build_opener',return_value=o),patch('time.sleep'):
+            self.assertEqual(self.ns['get'](dict(id='fixture'),{}),{'files':[]})
+        self.assertEqual(o.n,2)
+        self.assertEqual(self.ns['metadata_calls'],2)
+    def test_request_budget(self):
+        self.ns['limit']=0
+        with patch('urllib.request.build_opener') as opener:
+            with self.assertRaises(self.ns['RequestBudgetExhausted']):self.ns['get'](dict(id='fixture'),{})
+            opener.assert_not_called()
+    def test_transfer_budget(self):
+        self.ns['remaining_bytes']=0
+        with patch('urllib.request.build_opener') as opener:
+            with self.assertRaises(self.ns['TransferBudgetExhausted']):self.ns['get'](dict(id='fixture'),dict(alt='media'),True)
+            opener.assert_not_called()
+if __name__=='__main__':unittest.main()
