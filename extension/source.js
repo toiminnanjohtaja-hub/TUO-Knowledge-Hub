@@ -7,7 +7,7 @@ async function unseal(d,id,keys,field='words'){
  if(typeof cipher!=='string'||cipher.length>9000000)throw Error('Invalid cipher');
  privateKey??=crypto.subtle.importKey('jwk',localSearchKey,{name:'RSA-OAEP',hash:'SHA-256'},false,['decrypt']);
  if(!keys.has(wrap))keys.set(wrap,crypto.subtle.decrypt({name:'RSA-OAEP'},await privateKey,unpack(wrap)).then(raw=>crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt'])));
- const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:unpack(iv),additionalData:new TextEncoder().encode(id+':'+d.v+(field==='content'?':content':'')},await keys.get(wrap),unpack(cipher));
+ const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:unpack(iv),additionalData:new TextEncoder().encode(id+':'+d.v+(field==='content'?':content':''))},await keys.get(wrap),unpack(cipher));
  const stream=new Blob([plain]).stream().pipeThrough(new DecompressionStream('deflate'));
  return new Response(stream).json();
 }
