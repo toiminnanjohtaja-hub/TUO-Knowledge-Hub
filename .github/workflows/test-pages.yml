@@ -37,7 +37,7 @@ jobs:
         env:
           DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
         run: |
-          TUO_SHARD=3 python3 review/indexer.py
+          TUO_SHARD=0 python3 review/indexer.py
           python3 - <<'PY'
           import json, os, pathlib
           temp = pathlib.Path(os.environ['RUNNER_TEMP'])
