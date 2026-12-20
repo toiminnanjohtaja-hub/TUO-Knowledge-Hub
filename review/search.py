@@ -83,14 +83,18 @@ def get(f,query,media=False,export=False):
 def children(batch):
     ids={f['id'] for f in batch}
     if not ids or not all(re.fullmatch('[a-zA-Z0-9_-]+',k) for k in ids):raise ValueError('invalid parent')
-    q='('+' or '.join("'"+k+"' in parents" for k in sorted(ids))+') and trashed=false'
+    clauses=["'"+k+"' in parents" for k in sorted(ids)]
+    q=(clauses[0] if len(clauses)==1 else '('+' or '.join(clauses)+')')+' and trashed=false'
     refs=[f['id']+'/'+f['resourceKey'] for f in batch if f.get('resourceKey')]
     opts=dict(q=q,supportsAllDrives='true',includeItemsFromAllDrives='true',pageSize=1000,fields='nextPageToken,incompleteSearch,files(id,name,version,mimeType,resourceKey,size,md5Checksum,modifiedTime,parents,shortcutDetails(targetId,targetMimeType,targetResourceKey),capabilities(canDownload))')
     out=[];tokens=set()
     while True:
         r=get(dict(id=batch[0]['id'],_resourceKeys=refs),opts)
         if r.get('incompleteSearch') or not isinstance(r.get('files'),list):raise ValueError('incomplete list')
-        if any(not ids.intersection(f.get('parents',[])) for f in r['files']):raise ValueError('unexpected parent')
+        # Google may omit parent IDs from anonymously shared metadata. The
+        # query itself is the authorization scope; if a parent is present, reject
+        # unrelated results. Multi-parent results also receive a live parity check.
+        if any(f.get('parents') and not ids.intersection(f['parents']) for f in r['files']):raise ValueError('unexpected parent')
         out.extend(r['files'])
         token=r.get('nextPageToken')
         if not token:return out
@@ -129,28 +133,34 @@ def walk():
     seen={root}
     files={}
     verified_batch=False
+    use_batch=True
     while queue:
-        batch,queue=queue[:12],queue[12:]
+        batch,queue=(queue[:12],queue[12:]) if use_batch else (queue[:1],queue[1:])
         try:
             rows=children(batch)
             if not verified_batch and len(batch)>1:
                 sample=batch[:2]
                 check=children(sample)
                 independent=[f for p in sample for f in children([p])]
-                if {f['id'] for f in check}!={f['id'] for f in independent}:raise ValueError('multi-parent mismatch')
-                verified_batch=True
-                print('TEST RESULT multi-parent enumeration matches individual enumeration')
+                if {f['id'] for f in check}!={f['id'] for f in independent}:
+                    print('::warning::Multi-parent query returned incomplete results; using single-parent listing.')
+                    use_batch=False
+                    rows=[f for p in batch for f in children([p])]
+                else:
+                    verified_batch=True
+                    print('TEST RESULT multi-parent enumeration matches individual enumeration')
         except urllib.error.HTTPError as e:
             # Only a malformed multi-parent query may fall back to individual lists.
             # Permission, quota and HTML traffic blocks never trigger alternate requests.
             if e.code!=400 or len(batch)==1:raise
+            use_batch=False
             rows=[f for p in batch for f in children([p])]
         for f in rows:
             if f['id'] in seen:continue
             seen.add(f['id'])
             if f['mimeType']=='application/vnd.google-apps.folder':queue.append(f)
             else:files[f['id']]=f
-    if not files:raise ValueError()
+    if not files:raise ValueError('empty inventory')
     print('TEST RESULT folders',len(seen)-len(files),'inventory requests',metadata_calls)
     return files
 pdf='application/pdf'
@@ -372,8 +382,12 @@ def acceptance():
     print('TEST RESULT version cache, permission gates and retry eligibility PASS')
 acceptance()
 try:docs=main()
-except Exception:
-    print('::error::Incomplete inventory. Keeping last successful deployment; client freshness checks remain active.')
+except Exception as error:
+    # Only a bounded, non-sensitive error class/reason is printed, never URL, key, file ID or text.
+    severity=type(error).__name__
+    if isinstance(error,urllib.error.HTTPError):severity+=' HTTP '+str(error.code)+' '+getattr(error,'safe_reason','')
+    elif isinstance(error,ValueError) and str(error) in ('empty inventory','unexpected parent','incomplete list','repeated page token','invalid parent','no approved verified source remains'):severity+=' '+str(error)
+    print('::error::Sync stopped safely: '+severity+'. Requests: '+str(metadata_calls)+' metadata, '+str(media_calls)+' media. Keeping last successful deployment; client freshness checks remain active.')
     raise SystemExit(1)
 with open(os.path.join(outdir,'bank.json'),'w',encoding='utf-8') as out:
     json.dump(dict(checked=int(time.time()),documents=docs),out,ensure_ascii=False)
