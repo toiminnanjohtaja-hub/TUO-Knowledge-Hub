@@ -1,15 +1,17 @@
 if(typeof importScripts==='function')importScripts('local-key.js');
 const unpack=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
 let privateKey;
-async function readWords(d,id,keys){
- if(!d.words||typeof localSearchKey==='undefined')return {};
- const [wrap,iv,cipher]=d.words;
+async function unseal(d,id,keys,field='words'){
+ if(!d[field]||typeof localSearchKey==='undefined')return {};
+ const [wrap,iv,cipher]=d[field];
+ if(typeof cipher!=='string'||cipher.length>9000000)throw Error('Invalid cipher');
  privateKey??=crypto.subtle.importKey('jwk',localSearchKey,{name:'RSA-OAEP',hash:'SHA-256'},false,['decrypt']);
  if(!keys.has(wrap))keys.set(wrap,crypto.subtle.decrypt({name:'RSA-OAEP'},await privateKey,unpack(wrap)).then(raw=>crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt'])));
- const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:unpack(iv),additionalData:new TextEncoder().encode(id+':'+d.v)},await keys.get(wrap),unpack(cipher));
+ const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:unpack(iv),additionalData:new TextEncoder().encode(id+':'+d.v+(field==='content'?':content':'')},await keys.get(wrap),unpack(cipher));
  const stream=new Blob([plain]).stream().pipeThrough(new DecompressionStream('deflate'));
  return new Response(stream).json();
 }
+const readWords=(d,id,keys)=>unseal(d,id,keys);
 const endpoint='https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/bank.json';
 function rank(documents,question){
  const words=s=>s.toLowerCase().normalize('NFC').match(/[a-zåäö0-9]+/g)||[];
@@ -40,36 +42,90 @@ function rank(documents,question){
  return [...chosen.values()];
 }
 const vocabulary='talousarvio tilinpäätös talousohjesääntö toimintasuunnitelma toimintakertomus strategia hallintosääntö johtosääntö vaaliohjesääntö ohjesääntö säännöt sääntömuutos edustajistovaalit jäsenmaksu jäsenyys jäsenpalvelut opiskelijakortti opiskelijakunta edunvalvonta koulutuspolitiikka sosiaalipolitiikka kansainvälisyys kansainvälistyminen esteettömyys saavutettavuus yhdenvertaisuus tasa-arvo kestävyys ympäristövastuu vastuullisuus viestintä tapahtumat tapahtumasektori tutorointi tuutorointi vertaistutorointi perehdytys tietosuoja tietoturva tietojärjestelmä käyttöoikeudet verkkosivut arkistointi asiakirjahallinto henkilöstö henkilöstöpolitiikka työsuhde työaika työhyvinvointi työsuojelu työehtosopimus vuosiloma palkkaus rekrytointi koulutus opiskelijaliikunta opiskelijaterveydenhuolto opiskeluhyvinvointi opintotuki opintoraha asuminen asumistuki joukkoliikenne opiskelijaruokailu kampus opiskelijaedustaja hallitus edustajisto puheenjohtaja toiminnanjohtaja kokouskutsu päätösvaltaisuus äänestys vaalikelpoisuus keskusvaalilautakunta pöytäkirja esityslista järjestäytymiskokous kevätkokous syyskokous taloushallinto tilintarkastus vastuuvapaus hankinnat matkakorvaus palkkio avustukset yhteistyösopimus kumppanuus alumnitoiminta varainhankinta jäsenhankinta opiskelijakulttuuri'.split(' ');
+
+const tokenise=s=>String(s).normalize('NFC').toLowerCase().match(/[a-zåäö0-9]+/g)||[];
+const stop=new Set('mitä mikä mitkä miten missä mistä milloin miksi kuinka kerro anna löydä tietoa tietoja liittyy koskee mukaan sivu sivut linkki linkit lähde lähteet alkuperäislinkki alkuperäislinkit tuon tuo ovat tämä nämä että jolla niiden avulla sekä myös voiko vuoden vuosien vastaa lyhyesti'.split(' '));
+const synonymGroups=['tutorointi tuutorointi tutor tuutori','tietosuoja henkilötiedot tietosuojakäytäntö','tietoturva kyberturvallisuus tietoturvallisuus','jäsenmaksu jäsenyyden jäsenhinta','työhyvinvointi työssäjaksaminen jaksaminen','talousarvio budjetti','tilinpäätös tilikausi','esteettömyys saavutettavuus','yhdenvertaisuus tasa-arvo','opiskelijakortti jäsenkortti','säännöt sääntömuutos sääntö','pöytäkirja kokousmuistio','edustajistovaalit vaalit','perehdytys perehdyttäminen'].map(x=>x.split(' '));
+function sameTerm(a,b){
+ if(a===b)return true;
+ if(/\d/.test(a+b)||Math.min(a.length,b.length)<5)return false;
+ const n=Math.max(5,Math.min(a.length,b.length)-3);
+ return a.slice(0,n)===b.slice(0,n);
+}
+function queryTerms(q){
+ const base=[...new Set(tokenise(q).filter(w=>w.length>=4&&!stop.has(w)))].slice(0,20);
+ return base.map(w=>[w,...new Set(synonymGroups.filter(g=>g.some(x=>sameTerm(x,w))).flat())]);
+}
+function lexicalScore(groups,tokens){
+ let score=0,matched=0;
+ for(const g of groups){
+  let s=0;
+  if(tokens.has(g[0]))s=7;
+  else if(g.some(w=>tokens.has(w)))s=5;
+  else if([...tokens].some(t=>g.some(w=>sameTerm(t,w))))s=3;
+  if(s){matched++;score+=s}
+ }
+ return score+matched*matched;
+}
+const risky=/luottamuksellinen|salassa\s*pidettävä|henkilötunnus|terveydentila|potilastieto|palkkalaskelma|tilinumero|salasana|api[_ -]?key|private key|confidential|password|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b\d{6}[-+A-FYXWVU]\d{3}[0-9A-Z]\b|\bFI\s*\d{2}(?:\s*\d){14}\b|(?:\+358|00358)[\s-]?\d[\d\s-]{6,}/i;
+function selectPassages(payload,groups,record){
+ if(!payload||typeof payload.title!=='string'||payload.title.length>220||risky.test(payload.title)||!payload.pages||typeof payload.pages!=='object')return [];
+ const hits=[];
+ for(const [page,chunks] of Object.entries(payload.pages)){
+  if(!/^[1-9]\d{0,3}$/.test(page)||!Array.isArray(chunks))continue;
+  for(const text of chunks){
+   if(typeof text!=='string'||text.length>1600||risky.test(text)||/[\x00-\x1f]/.test(text))continue;
+   const body=lexicalScore(groups,new Set(tokenise(text)));
+   if(body)hits.push({text,page,score:body+Math.min(10,lexicalScore(groups,new Set(tokenise(payload.title))))});
+  }
+ }
+ return hits.sort((a,b)=>b.score-a.score).slice(0,2).map(h=>({...h,title:payload.title,modified:payload.modified,record}));
+}
 async function lookup(q,stamp,excluded){
- const words=q.toLowerCase().match(/[a-zåäö0-9-]+/g)||[];
- if(words.some(w=>/[a-zåäö]/.test(w)&&/\d/.test(w)))return [];
- const requested=vocabulary.map((t,i)=>words.some(w=>w===t||w.startsWith(t)||t.length>=8&&w.startsWith(t.slice(0,-2)))?i:-1).filter(i=>i>=0);
- const wanted=[...new Set(words.filter(w=>/^[a-zåäö]{4,40}$/.test(w)&&!'mikä mitä missä mistä miten milloin miksi kuinka löydä anna kerro löytyykö lähde lähteet sivu sivut linkit mukaan tätä tuon ovat tietoa koskee tietoja'.split(' ').includes(w)))].slice(0,20);
- if(!requested.length&&(!wanted.length||typeof localSearchKey==="undefined"))return [];
- const res=await fetch(endpoint.replace('bank.json','topics.json'),{cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(15000)});
- if(!res.ok)throw Error();
- const index=await res.json();
- if(Math.abs(index.checked-stamp)>5||!Number.isSafeInteger(index.checked)||JSON.stringify(index.terms)!==JSON.stringify(vocabulary))throw Error();
+ const groups=queryTerms(q);
+ if(!groups.length||tokenise(q).some(w=>/[a-zåäö]/.test(w)&&/\d/.test(w)))return {tips:[],quotes:[]};
+ const requested=vocabulary.map((t,i)=>groups.some(g=>g.some(w=>sameTerm(t,w)))?i:-1).filter(i=>i>=0);
+ if(!requested.length&&typeof localSearchKey==='undefined')return {tips:[],quotes:[]};
+ const res=await fetch(endpoint.replace('bank.json','topics.json'),{cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(30000)});
+ if(!res.ok)throw Error('Index not available');
+ const raw=await res.text();
+ if(raw.length>96000000)throw Error('Index too large');
+ const index=JSON.parse(raw);
+ if(Math.abs(index.checked-stamp)>10||!Number.isSafeInteger(index.checked)||JSON.stringify(index.terms)!==JSON.stringify(vocabulary))throw Error('Out of sync index');
  const hits=[],keys=new Map();
  for(const [id,d] of Object.entries(index.records)){
-  if(!/^[a-zA-Z0-9_-]{10,100}$/.test(id)||!Number.isSafeInteger(d.ts)||d.ts>stamp+5||stamp-d.ts>129600)continue;
+  const maxAge=d.kind?.startsWith('image/')?432000:129600;
+  if(!/^[a-zA-Z0-9_-]{10,100}$/.test(id)||!Number.isSafeInteger(d.ts)||d.ts>stamp+5||stamp-d.ts>maxAge||!/^\d+$/.test(d.v))continue;
   const url='https://drive.google.com/file/d/'+id+'/view';
-  if(excluded.has(url))continue;
   let best=[],score=0;
-  const rows=wanted.length?await readWords(d,id,keys):{};
-  for(const [page,tags] of Object.entries({...rows,...d.hits})){
+  let rows={};
+  try{rows=await readWords(d,id,keys)}catch{continue}
+  for(const page of new Set([...Object.keys(rows),...Object.keys(d.hits||{})])){
    if(!/^[1-9][0-9]{0,3}$/.test(page))continue;
-   const labels=requested.filter(i=>d.hits[page]?.includes(i)).map(i=>vocabulary[i]);
+   const labels=requested.filter(i=>d.hits?.[page]?.includes(i)).map(i=>vocabulary[i]);
    const tokens=new Set((rows[page]||'').split(' '));
-   const exact=wanted.filter(w=>tokens.has(w)).length;
-   const weight=labels.length*2+exact*3;
+   const weight=labels.length*3+lexicalScore(groups,tokens);
    if(weight>score){best=labels;best.page=page;score=weight;}
   }
-  if(score)hits.push({score,text:(best.join(', ')||'Sanahaku')+(d.pdf?' s. '+best.page:' (Word)')+' '+url});
+  if(score)hits.push({score,id,d,url,text:(best.join(', ')||'Sanahaku')+(d.pdf?' s. '+best.page:' osio '+best.page)+' '+url});
  }
  hits.sort((a,b)=>b.score-a.score);
- return hits.slice(0,3).map(x=>x.text);
+ const quotes=[];
+ for(const hit of hits.filter(h=>h.d.content).slice(0,16)){
+  try{
+   const payload=await unseal(hit.d,hit.id,keys,'content');
+   quotes.push(...selectPassages(payload,groups,hit).map(x=>({...x,score:x.score+hit.score/2})));
+  }catch{continue}
+ }
+ quotes.sort((a,b)=>b.score-a.score);
+ const chosen=[],sources=new Set();
+ for(const x of quotes){
+  if(chosen.length>=5||x.score<quotes[0].score*0.45||sources.has(x.record.url))continue;
+  sources.add(x.record.url);chosen.push(x);
+ }
+ return {tips:hits.filter(h=>!excluded.has(h.url)&&!sources.has(h.url)).slice(0,3).map(x=>x.text),quotes:chosen};
 }
+
 async function build(question){
  const res=await fetch(endpoint,{cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(18000)});
  if(!res.ok||!res.headers.get('content-type')?.includes('application/json'))throw Error();
@@ -91,11 +147,18 @@ async function build(question){
    parts.push('[s. '+p.page+'] '+p.text);
   }
  }
- const tips=question===undefined?[]:await lookup(question,checked,seen);
- if(!tips.length&&!selected.length)return "";
+ const {tips,quotes}=question===undefined?{tips:[],quotes:[]}:await lookup(question,checked,seen);
+ if(!tips.length&&!selected.length&&!quotes.length)return "";
+ if(quotes.length)parts.push('AUTOMAATTISESTI POIMITUT LÄHDEOTTEET. Lähteiden ajantasainen käyttöoikeus ja versio tarkistetaan ajastetusti. Tulkinta, OCR ja voimassaolo voivat vaatia alkuperäisen tarkistamisen.');
+ const budget=question===undefined?100000:Math.max(0,Math.min(10500,13800-question.length));
+ for(const x of quotes){
+  const d=x.record.d;
+  const entry='LÄHDEOTE '+x.title+' | Drive-versio '+d.v+' | '+(d.pdf?'PDF-sivu ':'osio ')+x.page+' | '+x.record.url+' | '+(d.status?.startsWith('ocr')?'OCR, tarkista alkuperäinen | ':'')+x.text;
+  if(parts.join(' | ').length+entry.length+100<budget)parts.push(entry);
+ }
  if(tips.length)parts.push('AIHEOSUMAT. Nämä ovat vain hakuvinkkejä, eivät varmennettuja tietoja. Näytä linkit ja sivut erikseen. Älä päättele niiden perusteella sisältöä, vuosilukua tai voimassaoloa. '+tips.join(' | '));
  const result=parts.join(' | ')+' | OTTEET PÄÄTTYVÄT | Kysymys: ';
- if(question!==undefined&&result.length>7800)throw Error();
+ if(question!==undefined&&result.length>budget)return "";
  return result;
 }
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
