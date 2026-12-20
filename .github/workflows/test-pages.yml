@@ -8,6 +8,7 @@ on:
     paths:
       - 'docs/**'
       - 'review/search.py'
+      - 'review/extractor.py'
       - 'review/wordindex.py'
       - 'review/topics.py'
       - 'review/allow.json'
@@ -22,7 +23,7 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -34,6 +35,10 @@ jobs:
             sudo apt-get -o Acquire::Retries=3 update -qq
             sudo apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-fin tesseract-ocr-swe tesseract-ocr-eng
           fi
+      - name: Synthetic extraction and search acceptance
+        run: |
+          /usr/bin/python3 -m unittest discover -s checks -p test_finalis.py
+          node extension/finalis-test.mjs
       - name: Read verified Drive passages
         env:
           DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
@@ -78,7 +83,9 @@ jobs:
           shutil.copyfile(temp / 'material.json',site / 'material.json')
           shutil.copyfile(temp / 'bank.json',site / 'bank.json')
           if (temp / 'topics.json').is_file():
+              if (temp / 'topics.json').stat().st_size > 96_000_000: raise SystemExit('Bounded index size exceeded')
               shutil.copyfile(temp / 'topics.json',site / 'topics.json')
+          shutil.copyfile(temp / 'health.json',site / 'health.json')
           index = site / 'index.html'
           html = index.read_text(encoding='utf-8')
           if html.count('</head>') != 1 or 'msvalidate.01' in html:
@@ -175,6 +182,13 @@ jobs:
               if i == 5:
                   raise SystemExit('Published pages or proof could not be verified')
               time.sleep(5)
+          with urlopen(Request(base+'health.json',headers={'Cache-Control':'no-cache'}),timeout=15) as res:
+              health=json.loads(res.read(100000))
+          if abs(time.time()-health['checked'])>3600 or health['inventory']<=0 or health['indexed']<=0:
+              raise SystemExit('Published sync health is absent or stale')
+          print('Verified actual sync state, indexed=',health['indexed'],'encrypted content=',health['content'])
+          if any(k.startswith('http-403') or k.startswith('http-429') for k in health['counts']):
+              raise SystemExit('Drive download failures require investigation; healthy records were retained')
           if os.environ.get("GITHUB_EVENT_NAME") == "schedule": raise SystemExit(0)
           data = json.dumps({'host':'toiminnanjohtaja-hub.github.io','key':key,'keyLocation':proof,'urlList':urls}).encode('utf-8')
           for i in range(4):
