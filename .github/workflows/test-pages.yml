@@ -38,7 +38,19 @@ jobs:
           DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
         run: |
           python3 review/bank.py
-          python3 review/feed.py
+          python3 - <<'PY'
+          import json, os, pathlib, secrets
+          temp = pathlib.Path(os.environ['RUNNER_TEMP'])
+          path = temp/'bank.json'
+          bank = json.loads(path.read_text())
+          legacy = [d for d in bank['documents'] if d['source'].endswith('/1AOeItQmJZUX3AzRrQWoXUa5IUCvV3uft/view')]
+          (temp/'material.json').write_text(json.dumps(dict(checked=bank['checked'],documents=legacy)))
+          if os.environ.get('GITHUB_EVENT_NAME') == 'push' and bank['documents']:
+              code = 'Koe' + secrets.token_hex(4)
+              bank['documents'][0]['title'] += ' (siirtotesti ' + code + ')'
+              print('Transfer test label',code)
+              path.write_text(json.dumps(bank,ensure_ascii=False))
+          PY
       - name: Validate synthetic fixtures and prepare artifact
         env:
           INDEXNOW_TEST_KEY: ${{ secrets.INDEXNOW_TEST_KEY }}
