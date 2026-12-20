@@ -1,4 +1,4 @@
-# TUO Knowledge Test 0.4.2
+# TUO Knowledge Test 0.4.3
 
 Palautus uuteen paikalliseen Chrome-profiiliin
 
