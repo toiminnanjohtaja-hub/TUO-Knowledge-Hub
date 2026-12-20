@@ -7,8 +7,7 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
-      - 'review/feed.py'
-      - 'review/bank.py'
+      - 'review/scan.py'
       - 'review/allow.json'
       - '.github/workflows/test-pages.yml'
 permissions:
@@ -29,27 +28,22 @@ jobs:
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b
       - name: Prepare PDF reader
         run: |
-          if ! command -v pdftotext; then
+          if ! command -v pdftotext || ! test -f /usr/share/tesseract-ocr/5/tessdata/fin.traineddata; then
             sudo apt-get -o Acquire::Retries=3 update -qq
-            sudo apt-get install -y --no-install-recommends poppler-utils
+            sudo apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-fin tesseract-ocr-swe tesseract-ocr-eng
           fi
       - name: Read verified Drive passages
         env:
           DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
         run: |
-          python3 review/bank.py
+          python3 review/scan.py
           python3 - <<'PY'
-          import json, os, pathlib, secrets
+          import json, os, pathlib
           temp = pathlib.Path(os.environ['RUNNER_TEMP'])
           path = temp/'bank.json'
           bank = json.loads(path.read_text())
           legacy = [d for d in bank['documents'] if d['source'].endswith('/1AOeItQmJZUX3AzRrQWoXUa5IUCvV3uft/view')]
           (temp/'material.json').write_text(json.dumps(dict(checked=bank['checked'],documents=legacy)))
-          if os.environ.get('GITHUB_EVENT_NAME') == 'push' and bank['documents']:
-              code = 'Koe' + secrets.token_hex(4)
-              bank['documents'][0]['title'] += ' (siirtotesti ' + code + ')'
-              print('Transfer test label',code)
-              path.write_text(json.dumps(bank,ensure_ascii=False))
           PY
       - name: Validate synthetic fixtures and prepare artifact
         env:
