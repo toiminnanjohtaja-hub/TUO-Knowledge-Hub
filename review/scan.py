@@ -24,7 +24,14 @@ def get(f,query,media=False):
                 if len(b)>24000000: raise ValueError()
                 return b if media else json.loads(b)
         except urllib.error.HTTPError as e:
-            if e.code<500 and e.code!=429: raise
+            if e.code==403:
+                try: reason=json.loads(e.read(8192))['error']['errors'][0]['reason']
+                except Exception:reason='unknown'
+                if reason not in ('rateLimitExceeded','userRateLimitExceeded','downloadQuotaExceeded','dailyLimitExceeded','quotaExceeded','forbidden','insufficientFilePermissions','fileNotDownloadable','cannotDownloadFile','accessNotConfigured'):reason='other'
+                e.safe_reason=reason
+                if reason not in ('rateLimitExceeded','userRateLimitExceeded') or attempt==2:raise
+                time.sleep(5*(attempt+1))
+            elif e.code<500 and e.code!=429: raise
         except OSError: pass
     raise ValueError()
 def children(f):
@@ -90,7 +97,7 @@ def parse(f):
             return ('ocr-review' if all(pages) else 'ocr-incomplete'),[]
         if not pages or not any(pages):return 'ocr-required',[]
         return ('partial' if any(not p for p in pages) else 'readable'),pages
-    except urllib.error.HTTPError as e:return 'http-'+str(e.code),[]
+    except urllib.error.HTTPError as e:return 'http-'+str(e.code)+'-'+getattr(e,'safe_reason',''),[]
     except subprocess.TimeoutExpired:return 'timeout',[]
     except subprocess.CalledProcessError:return 'parser-failed',[]
     except Exception:return 'review',[]
@@ -130,7 +137,12 @@ def main():
             except Exception:status='verification-failed'
         return status,len(group),doc
     ordered=sorted(groups.values(),key=lambda g:not any(x['id'] in catalog for x in g))
-    with ThreadPoolExecutor(5) as pool:
+    # Keep the approved set current and rotate other download checks over a day.
+    approved=[g for g in ordered if any(x['id'] in catalog for x in g)]
+    rest=ordered[len(approved):]
+    ordered=approved+[g for g in rest if int(hashlib.sha256(g[0]['id'].encode()).hexdigest(),16)%4==int(time.time()//21600)%4]
+    counts['deferred']=sum(map(len,groups.values()))-sum(map(len,ordered))
+    with ThreadPoolExecutor(3) as pool:
         for status,n,doc in pool.map(process,ordered):
             counts[status]+=n
             if doc:docs.append(doc)
