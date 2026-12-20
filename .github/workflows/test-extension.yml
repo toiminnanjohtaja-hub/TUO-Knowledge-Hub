@@ -39,6 +39,10 @@ jobs:
             console.log('TEST RESULT query',q,'characters',out.length);
           }
           assert.equal(await build('xyzzyqwerty'),'');
+          assert.equal(await build('Mikä on testikoodin ZEBRAKIVI987 arvo?'),'');
+          const tips=await build('Talousarvio tilinpäätös');
+          assert.ok(tips.includes('AIHEOSUMAT')&&tips.includes('drive.google.com/file/d/'));
+          console.log('TEST RESULT topic references',tips.split('drive.google.com/file/d/').length-1);
           const docs=Array.from({length:1700},(_,i)=>({source:'https://drive.google.com/file/d/exampletest'+i+'/view',title:'Testi',revision:'1',passages:[{text:i===1699?'Harvinainen osuma':'Muu teksti',page:1}]}));
           context.fetch=async()=>Response.json({checked:Math.floor(Date.now()/1000),documents:docs});
           const last=await build('harvinainen');
