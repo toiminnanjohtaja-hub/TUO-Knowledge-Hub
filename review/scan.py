@@ -25,8 +25,16 @@ def get(f,query,media=False):
                 return b if media else json.loads(b)
         except urllib.error.HTTPError as e:
             if e.code==403:
-                try: reason=json.loads(e.read(8192))['error']['errors'][0]['reason']
-                except Exception:reason='unknown'
+                raw_error=e.read(16384)
+                try:
+                    error=json.loads(raw_error)['error']
+                    reason=next((x.get('reason') for x in error.get('errors',[])+error.get('details',[]) if x.get('reason')),error.get('status','jsonUnknown'))
+                except Exception:reason='html' if b'<html' in raw_error.lower() else 'unstructured'
+                if reason in ('PERMISSION_DENIED','html','unstructured','jsonUnknown'):
+                    for token,label in [(b'quota','quota'),(b'rate limit','rateLimit'),(b'unusual traffic','unusualTraffic'),(b'too many','tooMany'),(b'permission','permission'),(b'automated queries','automatedQueries')]:
+                        if token in raw_error.lower():
+                            reason+='_'+label
+                            break
                 if not isinstance(reason,str) or not re.fullmatch('[a-zA-Z][a-zA-Z0-9_]{1,48}',reason) or reason==key: reason='other'
                 e.safe_reason=reason
                 if reason not in ('rateLimitExceeded','userRateLimitExceeded') or attempt==2:raise
@@ -140,7 +148,9 @@ def main():
     # Keep the approved set current and rotate other download checks over a day.
     approved=[g for g in ordered if any(x['id'] in catalog for x in g)]
     rest=ordered[len(approved):]
-    ordered=sorted(ordered,key=lambda g:hashlib.sha256(g[0]['id'].encode()).digest()) if os.environ.get("TUO_FULL_AUDIT")=="1" else approved+[g for g in rest if int(hashlib.sha256(g[0]['id'].encode()).hexdigest(),16)%4==int(time.time()//21600)%4]
+    shard=int(os.environ.get('TUO_SHARD',int(time.time()//21600)%4))
+    ordered=approved+[g for g in rest if int(hashlib.sha256(g[0]['id'].encode()).hexdigest(),16)%4==shard]
+    print('TEST RESULT shard',shard,'groups',len(ordered),'approved',len(approved))
     counts['deferred']=sum(map(len,groups.values()))-sum(map(len,ordered))
     with ThreadPoolExecutor(3) as pool:
         for status,n,doc in pool.map(process,ordered):
@@ -150,6 +160,7 @@ def main():
     if len(docs)<len(catalog):print('::warning::Some reviewed documents unavailable. Check source permissions and versions.')
     print('TEST RESULT inventory',len(files),'distinct document groups',len(groups),'status',dict(counts))
     print('TEST RESULT reviewed sources',len(docs),'passages',sum(len(d['passages']) for d in docs))
+    if 'TUO_SHARD' in os.environ and any(k.startswith('http-403') for k in counts):raise SystemExit('Drive download audit failed')
     return sorted(docs,key=lambda d:d['title'])
 try:docs=main()
 except Exception:
