@@ -1,0 +1,54 @@
+import sys, io, zipfile, unittest
+sys.path.insert(0,'review')
+from extractor import *
+class Extraction(unittest.TestCase):
+    def archive(self,items):
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,'w') as z:
+            for n,v in items.items():z.writestr(n,v)
+        return buf.getvalue()
+    def test_text(self):
+        self.assertEqual(extract_data('Kuvitteellinen määräys: neljä henkilöä'.encode(),'text/plain')[1],['Kuvitteellinen määräys: neljä henkilöä'])
+    def test_csv(self):
+        self.assertIn('Laji | Summa',extract_data(b'Laji,Summa\nKoe,123','text/csv')[1][0])
+    def test_docx(self):
+        d=self.archive({'word/document.xml':'<document><p><r><t>Rivien sisältö</t></r><r><t> jatkuu</t></r></p></document>'})
+        self.assertEqual(extract_data(d,DOCX)[1],['Rivien sisältö jatkuu'])
+    def test_pptx(self):
+        d=self.archive({'ppt/slides/slide2.xml':'<slide><t>Toinen sivu</t></slide>','ppt/slides/slide1.xml':'<slide><t>Ensimmäinen sivu</t></slide>'})
+        self.assertEqual(extract_data(d,PPTX)[1],['Ensimmäinen sivu','Toinen sivu'])
+    def test_xlsx(self):
+        d=self.archive({'xl/sharedStrings.xml':'<sst><si><t>Talousarvio</t></si></sst>','xl/worksheets/sheet1.xml':'<worksheet><row><c r="A1" t="s"><v>0</v></c><c r="B1"><v>42</v></c></row></worksheet>'})
+        self.assertEqual(extract_data(d,XLSX)[1],['A1=Talousarvio | B1=42'])
+    def test_bad_xml(self):
+        d=self.archive({'word/document.xml':'<!DOCTYPE foo><document/>'})
+        with self.assertRaises(ValueError):extract_data(d,DOCX)
+    def test_bad_pdf(self):
+        with self.assertRaises(ValueError):extract_data(b'fake',PDF)
+    def test_security(self):
+        for s in ['Henkilötunnus', 'Luottamuksellinen', 'test@example.invalid','010101-123A','FI12 1234 1234 1234 12','password']:
+            self.assertEqual(safe_chunks('Testi',[s]),{})
+        self.assertEqual(safe_chunks('Luottamuksellinen',['Tavallinen teksti']),{})
+        self.assertEqual(safe_chunks('Testi',['Kuvitteellinen asiakirja'])[str(1)],['Kuvitteellinen asiakirja'])
+    def test_chunk_overlap(self):
+        words=['sana'+str(i) for i in range(250)]
+        result=safe_chunks('Testi',[' '.join(words)])['1']
+        self.assertEqual(len(result),3)
+        self.assertIn('sana109',result[0]);self.assertIn('sana109',result[1])
+    def test_encrypted_payload(self):
+        import wordindex, base64, json, zlib
+        from cryptography.hazmat.primitives.asymmetric import rsa,padding
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from cryptography.exceptions import InvalidTag
+        key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        prior=wordindex.pub
+        try:
+            wordindex.pub=key.public_key()
+            seal=wordindex.batch()
+            data={'title':'Keinotekoinen','pages':{'1':['salattu testidata']}}
+            wrapped,nonce,cipher=map(base64.b64decode,seal.payload(data,'fixture:1:content'))
+            aes=key.decrypt(wrapped,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
+            self.assertEqual(json.loads(zlib.decompress(AESGCM(aes).decrypt(nonce,cipher,b'fixture:1:content'))),data)
+            with self.assertRaises(InvalidTag):AESGCM(aes).decrypt(nonce,cipher,b'fixture:2:content')
+        finally:wordindex.pub=prior
