@@ -39,8 +39,14 @@ async function intercept(e){
   if(!document.execCommand('insertText',false,suffix))throw Error();
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   if(location.href!==url||!box.isConnected||!document.hasFocus()||clean(box.innerText)!==clean(q+suffix))return note('Tarkista luonnos ennen lähettämistä.');
-  const button=send();
-  if(!button||button.disabled)return note('Otteet lisätty. Tarkista luonnos ja lähetä.');
+  let button;
+  for(let i=0;i<30;i++){
+   await new Promise(resolve=>setTimeout(resolve,100));
+   if(location.href!==url||!box.isConnected||!document.hasFocus()||clean(box.innerText)!==clean(q+suffix))return;
+   button=send();
+   if(i>=3&&button&&!button.disabled&&button.getClientRects().length)break;
+  }
+  if(!button||button.disabled||!button.getClientRects().length)return note('Otteet lisätty. Tarkista luonnos ja lähetä.');
   button.click();
  }catch{note('TUO-haku epäonnistui. Viestiä ei lähetetty.')}
  finally{busy=false}
