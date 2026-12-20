@@ -1,0 +1,13 @@
+import fs from 'node:fs'; import vm from 'node:vm'; import assert from 'node:assert/strict';
+const source=fs.readFileSync(new URL('./sharepoint-pilot.js',import.meta.url),'utf8');
+const sandbox={URL,AbortSignal,TextDecoder,Date,risky:/password|salasana|confidential/i};
+vm.createContext(sandbox); vm.runInContext(source,sandbox);
+const cfg={origin:'https://example.sharepoint.com',site:'/sites/TUO-fake',file:'/sites/TUO-fake/Test/TUO-KH-KEINOTEKOINEN-TESTI-20261221.txt'};
+const fixture='KEINOTEKOINEN TUO KNOWLEDGE HUB TESTI. Kuparipilven arvo on 91835. Ei virallista aineistoa.';
+let calls=0;
+const f=async (url,options)=>{calls++;assert.ok(url.startsWith(cfg.origin+cfg.site+'/_api/web/'));assert.equal(options.credentials,'include');assert.equal(options.redirect,'error');return new Response(fixture,{headers:{'content-type':'text/plain'}})};
+assert.equal(await sandbox.sharePointProbe('normaali kysymys',cfg,f),null);assert.equal(calls,0);
+const out=await sandbox.sharePointProbe('Mikä on Kuparipilven arvo?',cfg,f);assert.ok(out.includes('91835'));assert.ok(out.includes(cfg.origin));assert.equal(calls,1);
+for(const value of [{...cfg,origin:'https://example.com'},{...cfg,file:'/sites/TUO-fake/Test/secret.txt'},{...cfg,file:'/sites/other/Test/TUO-KH-KEINOTEKOINEN-TESTI-20261221.txt'}])await assert.rejects(sandbox.sharePointProbe('Kuparipilvi',value,f));
+for(const [text,status,type] of [['login',403,'text/plain'],['<html>',200,'text/html'],['not a fixture',200,'text/plain'],[fixture+'x'.repeat(5000),200,'text/plain'],[fixture.replace('Kuparipilven','salasana'),200,'text/plain']])await assert.rejects(sandbox.sharePointProbe('Kuparipilvi',cfg,async()=>new Response(text,{status,headers:{'content-type':type}})));
+assert.equal(calls,1);console.log('PASS: scope, normal question, live response, permission denied, HTML, size and synthetic safety');
