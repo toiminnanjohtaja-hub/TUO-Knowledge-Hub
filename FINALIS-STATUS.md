@@ -46,3 +46,14 @@ Viimeisen tarkistetun julkaisun ajokohtaiset syyt: 1429 jätetty tämän kierrok
 ## Lopullinen päätös
 
 **NO-GO.** Neljän agentin aito automaattinen tiedonsiirto, muuttuneen tiedon löytyminen, 0 € arkkitehtuuri ja keinotekoisen aineiston poistuminen inventaariosta ja uudesta Copilot-keskustelusta todennettu. Keskeiset avoimet portit: koko teknisesti luvallisen aineiston kokotekstikattavuus ja dokumenttikohtainen syyraportti, 403-eston toipuminen, 100 erillistä oikean materiaalin hakukysymystä, sivu- ja normiversioiden systemaattinen tarkastus (mukaan lukien 1.1.2027), oikeuksien peruutus, riippumaton monitori sekä luotettava pysyvä ajastus. Ei lupauksia täysin selaimesta riippumattomasta toiminnasta tai jatkuvasta nollahuollosta.
+
+
+## Jatkokorjaus – 20.12.2026
+
+- 6626f23-ajon tulos: 1668 inventaariossa, 667 indeksoitua, 143 salattua kokotekstiä, 99 HTTP 403 automatisoitua liikennettä koskevaa HTML-vastausta. Rakennus ja julkaisu onnistuivat, valvonta merkitsi virheen.
+- 1ce4398 / ac18f9b: kokeiltu Google Drive API:n dokumentoitua OR-yhdistettyä kansiolistausta; todellinen anonyymi rajapinta palautti HTTP 403 insufficientFilePermissions kahden metatietopyynnön jälkeen. Ei laajennettu valtuuksia eikä ohitettu estoja.
+- 9e0e814: palattu sallittuun kansiokohtaiseen listaukseen. Sisältölataukset ovat yksi kerrallaan; HTML-liikenne-eston jälkeen koko ajon uudet verkkopyynnöt katkaistaan. Ajankohtainen tarkka Drive-versio ja latauskelpoisuus tarkistetaan ennen vanhan salatun välimuistin hyödyntämistä; poiminta-aika on erillinen metatietojen vahvistusajasta. Muuttumattomia tiedostoja ei ladata jatkuvasti. Suurin siirtobudjetti 512 MiB/ajo, 800 pyyntöä ja koodissa 27 minuutin käsittelyraja, lisäksi työnkulun 40 min aikaraja. Vanhat selväkieliset approved-otteet säilyvät vain hyväksyttyjen hashien ja nykyisen version täsmätessä. Tiedostokohtaisen käsittelytilan sekä metatieto- ja mediahakujen määrät raportoidaan. Kattavuus edelleen todennettava.
+- 12 erillistä synkronoinnin offline-regressiotestiä PASS (50679307301). Uusi todellinen Drive-ajo 50679307387 käynnissä; tuotantohyväksyntä pysyy NO-GO.
+- Riippumattoman Google Apps Script -valvonnan valtuutus valmistui. Käyttöoikeudet vain ulkoiset HTTPS-pyynnöt sekä ajastettu suoritus. Ainoa checkHealth-ajastin on aktiivinen 2 h välein, virheilmoitus välittömästi kahden peräkkäisen vian jälkeen. Aito ensimmäinen suoritus valmistui 22.58.20 paikallista aikaa. Automaattisen ajastuksen ensimmäistä toteutunutta suoritusta ja ilmoituksen toimitusta ei vielä ole todettu.
+
+Viralliset lähteet: [Drive API error handling](https://developers.google.com/workspace/drive/api/guides/handle-errors), [Drive API quotas](https://developers.google.com/workspace/drive/api/guides/quotas), [Drive files version](https://developers.google.com/workspace/drive/api/reference/rest/v3/files).
