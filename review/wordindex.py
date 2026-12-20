@@ -21,10 +21,15 @@ def batch():
     def seal(pages,doc):
         rows={}
         for i,page in enumerate(pages[:2000],1):
-            words=sorted(set(re.findall(r'(?<![\w@.])[a-zåäö]{4,40}(?![\w@.])',page)))
+            words=sorted(set(re.findall(r'(?<![\w@.])[a-zåäö]{4,40}(?![\w@.])',page.lower())))
             if words:rows[i]=' '.join(words)
         if not rows:return None
         nonce=os.urandom(12)
         plain=zlib.compress(json.dumps(rows,ensure_ascii=False).encode(),6)
         return [encode(wrap),encode(nonce),encode(AESGCM(key).encrypt(nonce,plain,doc.encode()))]
+    def payload(value,aad):
+        nonce=os.urandom(12)
+        plain=zlib.compress(json.dumps(value,ensure_ascii=False,separators=(',',':')).encode(),6)
+        return [encode(wrap),encode(nonce),encode(AESGCM(key).encrypt(nonce,plain,aad.encode()))]
+    seal.payload=payload
     return seal
