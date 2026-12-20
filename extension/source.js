@@ -93,27 +93,34 @@ async function lookup(q,stamp,excluded){
  const index=JSON.parse(raw);
  if(Math.abs(index.checked-stamp)>10||!Number.isSafeInteger(index.checked)||JSON.stringify(index.terms)!==JSON.stringify(vocabulary))throw Error('Out of sync index');
  const hits=[],keys=new Map();
- for(const [id,d] of Object.entries(index.records)){
+ for(const [key,d] of [...Object.entries(index.sealedRecords||{}),...Object.entries(index.records||{})]){
+  let id=key;
+  if(d.opaque&&typeof localSearchKey==='undefined')continue;
   const maxAge=d.kind?.startsWith('image/')?432000:129600;
   if(!/^[a-zA-Z0-9_-]{10,100}$/.test(id)||!Number.isSafeInteger(d.ts)||d.ts>stamp+5||stamp-d.ts>maxAge||!/^\d+$/.test(d.v))continue;
-  const url='https://drive.google.com/file/d/'+id+'/view';
-  let best=[],score=0;
+  let best=[],score=0,labelsByPage=d.hits||{},isPdf=d.pdf;
   let rows={};
-  try{rows=await readWords(d,id,keys)}catch{continue}
-  for(const page of new Set([...Object.keys(rows),...Object.keys(d.hits||{})])){
+  try{
+   const decrypted=await readWords(d,key,keys);
+   if(d.opaque){id=decrypted.id;rows=decrypted.rows||{};labelsByPage=decrypted.hits||{};isPdf=decrypted.pdf;}
+   else rows=decrypted;
+  }catch{continue}
+  if(typeof id!=='string'||!/^[a-zA-Z0-9_-]{10,100}$/.test(id))continue;
+  const url='https://drive.google.com/file/d/'+id+'/view';
+  for(const page of new Set([...Object.keys(rows),...Object.keys(labelsByPage)])){
    if(!/^[1-9][0-9]{0,3}$/.test(page))continue;
-   const labels=requested.filter(i=>d.hits?.[page]?.includes(i)).map(i=>vocabulary[i]);
+   const labels=requested.filter(i=>labelsByPage[page]?.includes(i)).map(i=>vocabulary[i]);
    const tokens=new Set((rows[page]||'').split(' '));
    const weight=labels.length*3+lexicalScore(groups,tokens);
    if(weight>score){best=labels;best.page=page;score=weight;}
   }
-  if(score)hits.push({score,id,d,url,text:(best.join(', ')||'Sanahaku')+(d.pdf?' s. '+best.page:' osio '+best.page)+' '+url});
+  if(score)hits.push({score,id,key,d:{...d,pdf:isPdf},url,text:(best.join(', ')||'Sanahaku')+(isPdf?' s. '+best.page:' osio '+best.page)+' '+url});
  }
  hits.sort((a,b)=>b.score-a.score);
  const quotes=[];
  for(const hit of hits.filter(h=>h.d.content).slice(0,16)){
   try{
-   const payload=await unseal(hit.d,hit.id,keys,'content');
+   const payload=await unseal(hit.d,hit.key,keys,'content');
    quotes.push(...selectPassages(payload,groups,hit).map(x=>({...x,score:x.score+hit.score/2})));
   }catch{continue}
  }
