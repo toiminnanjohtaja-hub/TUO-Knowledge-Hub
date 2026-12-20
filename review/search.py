@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 key=os.environ.pop('DRIVE_PUBLIC_KEY')
 MAX_REQUESTS=800
+MAX_MEDIA_REQUESTS=48
 limit=MAX_REQUESTS
 MAX_BYTES=512*1024*1024
 remaining_bytes=MAX_BYTES
@@ -21,7 +22,7 @@ class RetryExhausted(Exception):
     def __init__(self,status):self.status=status
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args): return None
-def get(f,query,media=False,export=False):
+def get(f,query,media=False,export=False,media_budget=MAX_MEDIA_REQUESTS):
     global limit,next_request,cooldown_until,blocked,remaining_bytes,metadata_calls,media_calls
     assert re.fullmatch('[a-zA-Z0-9_-]+',f['id'])
     downloading=media and (export or query.get('alt')=='media')
@@ -33,13 +34,13 @@ def get(f,query,media=False,export=False):
     for attempt in range(3):
         with lock:
             if blocked:raise DriveBlocked()
-            if limit<=0:raise RequestBudgetExhausted()
+            if limit<=0 or (downloading and media_calls>=media_budget):raise RequestBudgetExhausted()
             if downloading and remaining_bytes<24000000:raise TransferBudgetExhausted()
             limit-=1
             if downloading:media_calls+=1
             else:metadata_calls+=1
             start=max(time.monotonic(),next_request,cooldown_until)
-            next_request=start+(1.25 if downloading else 0.55)
+            next_request=start+(2.5 if downloading else 0.55)
         time.sleep(max(0,start-time.monotonic()))
         with lock:
             if blocked:raise DriveBlocked()
@@ -309,18 +310,26 @@ def main():
         # New or changed eligible files first. Retry previously skipped material
         # fairly, with documents prioritized over pictures.
         return (not any(x.get('name','').startswith('KEINOTEKOINEN FINALIS') for x in g),g[0]['mimeType'] in IMAGES,min(outcomes.get(opaque(f['id']),{}).get('next',0) for f in g))
+    # Exact-version reviewed records have already been checked against the current inventory.
+    # Spend scarce media capacity only on changed, missing or due records.
+    pending_approved=[]
+    for g in approved:
+        relevant=[x for x in g if x['id'] in catalog]
+        if due(g) or any(x['id'] not in cached_docs for x in relevant):pending_approved.append(g)
+        else:docs.extend(cached_docs[x['id']] for x in relevant)
+    approved=pending_approved
     candidates=sorted((g for g in rest if due(g)),key=priority)
     docs_due=[g for g in candidates if g[0]['mimeType'] not in IMAGES]
     images_due=[g for g in candidates if g[0]['mimeType'] in IMAGES]
-    ordered=approved+docs_due[:160]+images_due[:60]
+    ordered=approved+docs_due[:36]+images_due[:10]
     print('TEST RESULT groups',len(ordered),'approved',len(approved),'pending eligible',len(candidates))
     counts['deferred']=sum(map(len,groups))-sum(map(len,ordered))
     counts['restricted-or-resource-key']=sum(1 for f in files.values() if f['mimeType'] in SUPPORTED and (f.get('resourceKey') or not f.get('capabilities',{}).get('canDownload')))
     # A single media worker prevents request bursts and ensures a traffic-block
     # response immediately stops all remaining downloads.
     for i,group in enumerate(ordered):
-        if blocked or time.monotonic()-run_started>27*60 or limit<=0 or remaining_bytes<24000000:
-            reason='drive-circuit-open' if blocked else 'transfer-budget' if remaining_bytes<24000000 else 'request-budget' if limit<=0 else 'time-budget'
+        if blocked or time.monotonic()-run_started>27*60 or limit<=0 or media_calls>=MAX_MEDIA_REQUESTS or remaining_bytes<24000000:
+            reason='drive-circuit-open' if blocked else 'transfer-budget' if remaining_bytes<24000000 else 'request-budget' if limit<=0 or media_calls>=MAX_MEDIA_REQUESTS else 'time-budget'
             for g in ordered[i:]:
                 for f in g:
                     if f['id'] in cached_docs:docs.append(cached_docs[f['id']])
@@ -338,7 +347,7 @@ def main():
         raise ValueError('no approved verified source remains')
     print('TEST RESULT word indexes',sum(bool(v.get('words')) for v in topics.values()))
     print('TEST RESULT encrypted content documents',sum(bool(v.get('content')) for v in sealed.values()))
-    health=dict(checked=int(time.time()),inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=MAX_REQUESTS-limit,metadata_requests=metadata_calls,media_requests=media_calls,download_bytes=MAX_BYTES-remaining_bytes,blocked=blocked,encrypted_pages_known=sum(v.get('page_count',0) for v in sealed.values()),encrypted_chunks_known=sum(v.get('chunk_count',0) for v in sealed.values()),diagnostic_counts=dict(Counter(v['status'] for v in diagnostics.values())),reviewed_sources=len(docs),reviewed_passages=sum(len(d['passages']) for d in docs))
+    health=dict(checked=int(time.time()),inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=MAX_REQUESTS-limit,metadata_requests=metadata_calls,media_requests=media_calls,media_budget=MAX_MEDIA_REQUESTS,download_bytes=MAX_BYTES-remaining_bytes,blocked=blocked,encrypted_pages_known=sum(v.get('page_count',0) for v in sealed.values()),encrypted_chunks_known=sum(v.get('chunk_count',0) for v in sealed.values()),diagnostic_counts=dict(Counter(v['status'] for v in diagnostics.values())),reviewed_sources=len(docs),reviewed_passages=sum(len(d['passages']) for d in docs))
     with open(os.path.join(outdir,'health.json'),'w') as stream:json.dump(health,stream,separators=(',',':'))
     print('TEST RESULT topic documents',len(topics),'pages',sum(len(v['hits']) for v in topics.values()))
     with open(os.path.join(outdir,'topics.json'),'w') as stream:
