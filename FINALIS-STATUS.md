@@ -1,0 +1,48 @@
+# PROJECT FINALIS – hyväksyntäraportti
+
+Päiväys 20.12.2026. **NO-GO tuotantoon.** Käytössä olevan paikallisen selaimen laajennus 0.7.0. Ei uudelleenkäynnistettyä projektia eikä muutoksia TUO OS / TJ OS -repoihin.
+
+## Todennetut tulokset
+
+- Copilot Chat (perus), neljä nykyistä TUO-agenttia. Tavallinen kysymys ilman etuliitettä, paikallinen dynaaminen haku ja automaattinen lähetys toimivat todellisessa Chrome-selaimessa. Nykyisiä agenttien muita ohjeita tai lähteitä ei muutettu.
+- 20 erillistä keskustelua, 5 sisältökysymystä kussakin. Samat 25 kysymystä jokaiselle neljälle agentille. Koneellinen alustava tarkistus edellytti odotettua vastausilmausta ja oikean alkuperäisen linkin esiintymistä sekä välitetyssä lähdeotteessa että vastauksessa. Tämä ei ole lopullinen manuaalinen sisällön tai sivujen arviointi.
+- Läpäisyt: Knowledge Test 21/25, HR & Employment Expert 21/25, IT & Digitalization Expert 22/25, Legal, Governance & Audit 21/25. Yhteensä 85/100. Kaikki 20 keskustelua vastaanottivat automaattisesti lähdeotteet, 5 otetta per viesti; suurin viesti 9 480 merkkiä. Osa tiukoista tarkistuksista jäi läpäisemättä sanamuotojen tai lähdelinkkien vuoksi. Ei 100 erillistä materiaalia koskevaa kysymystä.
+- Uusi erillinen keinotekoinen testiasiakirja löytyi aidosta Google Docs -viennistä ja uudessa Copilot-keskustelussa: ALFA / 87321. Muutoksen ja pilvijulkaisun jälkeen BETA / 19462, vanhaa arvoa ei välitetyssä viestissä. Agentti ilmoitti alkuperäislinkin ja rajasi väitteensä lähdeotteeseen, vaikka ei pystynyt avaamaan linkkiä itse. Asiakirja ja tyhjä testikansio siirrettiin roskakoriin; inventaario palautui 1668 tiedostoon. Poiston jälkeen uuden Copilot-keskustelun negatiivinen testi vielä puuttuu.
+- Synteettinen regressiotesti: 100 paikallista hakutapausta, salattu syöte, taivutus/synonyymit, 14 000 merkin budjetti, tunnisteiden salaus, muutos/poisto ja häiriöitä. Python-yksikkötestit sisältävät mm. skannatun PDF:n todellisen OCR:n sekä tiedostomuotojen poiminnan. Nämä eivät korvaa laajaa aitoa aineistotestausta.
+
+## Aineistokattavuus
+
+| Tilanne | Inventaario | Indeksoitu | Salattu kokoteksti | Vanhan aihehakemiston sivu-/osio-osumat |
+|---|---:|---:|---:|---:|
+| Ajo 50662783132 | 1668 | 693 | 169 | 4194 |
+| Ajo 50663585137 (testitiedosto mukana) | 1669 | 694 | 170 | 4194 |
+| Ajo 50664414503 (muutostesti) | 1669 | 691 | 167 | 4194 |
+| Ajo 50665027500 (testitiedosto poistettu) | 1668 | 622 | 98 | 3723 |
+
+Viimeisen tarkistetun julkaisun ajokohtaiset syyt: 1429 jätetty tämän kierroksen käsittelystä (sisältää myös välimuistista hyödynnettävää aineistoa), 117 luettavaa, 1 OCR-luettava, 1 tyhjä, 115 HTTP 403 html_automatedQueries, 2 rajoitettua tai liian suurta, 3 ei-tuettua sovellustyyppiä. 674 Drive-pyyntöä. 7 hyväksyttyä lähdettä, 49 varmennettua otetta. Nämä luokat kuvaavat juuri yhtä rotaatiota, eivät koko inventaarion lopullista läpikäyntiä. Koko pankki ei vielä ole kokotekstihaussa. Uudet tiedostokohtaiset syyt ovat salatussa diagnostiikassa; yksittäisten tiedostojen nimiä tai sisältöjä ei kopioida tähän julkiseen raporttiin. Vanhan hakemiston pages-arvo ei ole koko kokoteksti-indeksin sivumäärä.
+
+403-eston syy on Googlen HTML-vastaus automatisoiduista kyselyistä, ei todettu laskutusraja tai kaikissa tapauksissa asiakirjakohtainen käyttöoikeus. Yhteinen 0,65 s vähimmäisväli, 30 s jäähtyminen tällaisessa estossa ja rajattu Retry-After-käsittely; ei turvarajoitusten kiertoa. Ajo 50665027500: build ja deploy PASS, notify FAIL. Suuri estomäärä on todellinen avoin virhe. Korjaukset 6626f23 ja 961832a säilyttävät tai palauttavat aiemman tarkan version salatun välimuistin vain sen jälkeen, kun nykyinen anonyymi kokonaisinventaario sallii sen. Välimuistin alkuperäistä ikää ei uusita. Ajot 50676040921 ja 50676063616 käynnissä/jonossa raportointiajankohtana; tulos ei vielä ole todennettu.
+
+## Automaation ja tietosuojan rajat
+
+- Synkronointi GitHub Actionsin tavallisella Ubuntu-ajopalvelimella kuuden tunnin välein, Drive API Standard Tier, enintään 1000 pyyntöä/ajo ja enintään 40 min. Dokumentit 4 erässä, kuvat 16 erässä (noin 4 päivää). Uusi/muuttunut aineisto priorisoidaan. Ajastuksen toteutuminen ja kattavuus eivät ole reaaliaikaiset takuut. 
+- Nykyinen tiedostoluettelo tarkistetaan joka kierroksella, versio ja latauskelpoisuus myös ennen välimuistin käyttöä. Poistuneet ja muuttuneet tiedostot suodatetaan. Kokonaisinventaarion epäonnistuessa aikaisempi julkaisu jää ja selain hylkää vanhentuneen syötteen yli 12 h. Todellinen käyttöoikeuden peruminen ja täydellinen toipumiskoe vielä tehtävä.
+- PDF, skannattu PDF, Word DOCX, Excel XLSX, PowerPoint PPTX, Google Docs/Sheets/Slides, CSV, teksti ja valikoidut kuvamuodot toteutettu. OCR fin, swe, eng; rajallinen skannaus ja tiedostokoko. Vanhoja binäärisiä Office-formaatteja, erikoisformaatteja, resurssiavaimia ja pikakuvakkeita ei ole kattavasti todennettu.
+- Uutta tekstisisältöä ei julkaista selväkielisenä Gitiin tai Pagesiin. Salattu syöte AES-GCM/RSA-OAEP, luettava paikallisella suojatulla avaimella. Vanhat erikseen hyväksytyt otteet ja vanhoja julkisen linkkijaon dokumenttitunnisteita jäävät edelleen julkiseen syötteeseen. Automaattinen riskiseula ei takaa kaikkien henkilötietojen tai luottamuksellisen sisällön havaitsemista. Linkkijako ei itsessään tarkoita hakukonejulkaisuoikeutta. Täysi tietosuoja- ja käyttöoikeusauditointi on avoin. Älä käytä tätä luottamukselliselle aineistolle.
+- Riippumaton maksuton Apps Script -valvonta luotu, lähdekoodi recovery/health-monitor.gs. Lukee vain health.json, 2 h ajastin, ilmoitus vasta kahden peräkkäisen vian jälkeen. Google OAuth -varoituksesta jatkaminen jäi käyttöliittymän aikakatkaisuun. Ajastinta ja ilmoituksia ei ole todennettu eikä valvontaa saa merkitä aktiiviseksi.
+- GitHubin mahdollinen ajastuksen deaktivointi 60 päivän inaktiivisuudesta ei ole ratkaistu automaattisella palautuksella. Ei tyhjiä committeja käyttörajoituksen kiertämiseen. Ei maksullista valvontaa.
+- Copilotille kysymyksittäin paikallinen laajennus, ei Bing-riippuvuutta. Käyttö edellyttää paikallista Chromea ja profiilin avainta; tietojen päivitys ei vaadi laajennuksen koodipäivitystä. Microsoftin peruslisenssillä ei ole todennettu palvelinpuolista maksutonta mukautettua tietolähdettä, joka tekisi tämän ilman selainta. Pakkaamattoman laajennuksen koodipäivitys vaatii edelleen uudelleenlatauksen. Ei etäkoodin suorittamista.
+- Kustannus nyt 0 € lisäpalveluiden osalta, normaali käyttö ei vaadi ChatGPT Plus -tilausta. Ei laskutustiliä, kokeilua tai järjestelmänvalvojan oikeuksia otettu käyttöön. Palveluehtojen ja käytettävyyden jatkuvuutta ei voida taata.
+
+## Muutokset ja palautus
+
+- 3ffddf7: teksti/Office/OCR; 72e71fc: salaus; 4b4f60f: Drive-kokotekstirotaatio.
+- 81dd074: CI ja health.json; 09ef4e9: paikallinen kysymyskohtainen haku; 136e003 ja 75082ce: synteettiset testit.
+- e6dc4b9: muuttuneiden lähteiden priorisointi ja salattu diagnostiikka; 53fe4a6: palautusmanifesti; 4a7608a: valvontaskripti.
+- 4c7cf7d: Drive-pyyntöjen porrastus; 6626f23, 961832a: tarkkaan versioon sidottu välimuistin säilytys/palautus.
+
+[Toiminnan tila](https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/health.json) · [Ajot](https://github.com/toiminnanjohtaja-hub/TUO-Knowledge-Hub/actions/workflows/test-pages.yml) · [Palautus](recovery/README.md).
+
+## Lopullinen päätös
+
+**NO-GO.** Neljän agentin aito automaattinen tiedonsiirto, muuttuneen tiedon löytyminen, 0 € arkkitehtuuri ja keinotekoisen aineiston inventaarion poistuminen todennettu. Keskeiset avoimet portit: koko teknisesti luvallisen aineiston kokotekstikattavuus ja dokumenttikohtainen syyraportti, 403-eston toipuminen, 100 erillistä oikean materiaalin hakukysymystä, sivu- ja normiversioiden systemaattinen tarkastus (mukaan lukien 1.1.2027), oikeuksien peruutus ja poiston jälkeinen Copilot-testi, riippumaton monitori sekä luotettava pysyvä ajastus. Ei lupauksia täysin selaimesta riippumattomasta toiminnasta tai jatkuvasta nollahuollosta.
