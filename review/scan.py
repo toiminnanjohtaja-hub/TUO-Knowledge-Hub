@@ -140,12 +140,13 @@ def main():
     # Keep the approved set current and rotate other download checks over a day.
     approved=[g for g in ordered if any(x['id'] in catalog for x in g)]
     rest=ordered[len(approved):]
-    ordered=approved+[g for g in rest if int(hashlib.sha256(g[0]['id'].encode()).hexdigest(),16)%4==int(time.time()//21600)%4]
+    ordered=ordered if os.environ.get("TUO_FULL_AUDIT")=="1" else approved+[g for g in rest if int(hashlib.sha256(g[0]['id'].encode()).hexdigest(),16)%4==int(time.time()//21600)%4]
     counts['deferred']=sum(map(len,groups.values()))-sum(map(len,ordered))
     with ThreadPoolExecutor(3) as pool:
         for status,n,doc in pool.map(process,ordered):
             counts[status]+=n
             if doc:docs.append(doc)
+    if any(k.startswith('http-403') for k in counts):print('::warning::Drive denied some downloads. Check aggregate reason counts.')
     if len(docs)<len(catalog):print('::warning::Some reviewed documents unavailable. Check source permissions and versions.')
     print('TEST RESULT inventory',len(files),'distinct document groups',len(groups),'status',dict(counts))
     print('TEST RESULT reviewed sources',len(docs),'passages',sum(len(d['passages']) for d in docs))
