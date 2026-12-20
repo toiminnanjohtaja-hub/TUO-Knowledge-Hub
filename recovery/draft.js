@@ -1,5 +1,6 @@
 const matches=chrome.runtime.getManifest().content_scripts[0].matches.map(x=>x.slice(0,-1));
-const here=()=>matches.some(base=>location.origin+location.pathname.split('/conversation/')[0]===base);
+const agents=['TUO Knowledge Test','HR & Employment Expert','IT & Digitalization Expert','Legal, Governance & Audit'];
+const agentIndex=()=>matches.indexOf(location.origin+location.pathname.split('/conversation/')[0]);
 const clean=s=>s.replace(/[\u200b\u200c]/g,'').trim();
 const send=()=>document.querySelector('button[aria-label="Lähetä"],button[aria-label="Send"],button[aria-label="Lähetä viesti"],button[data-testid="submit-button"]');
 let busy=false;
@@ -10,20 +11,22 @@ function note(text){
  document.body.append(n);setTimeout(()=>n.remove(),8000);
 }
 async function intercept(e){
- if(!here()||!e.isTrusted||e.defaultPrevented)return;
- const box=document.querySelector('[contenteditable="true"][aria-label*="TUO Knowledge Test"]');
+ const idx=agentIndex();
+ if(!agents[idx]||!e.isTrusted||e.defaultPrevented)return;
+ const box=document.querySelector('[contenteditable="true"][aria-label*="'+agents[idx]+'"]');
  if(!box)return;
  if(e.type==='keydown'){
   if(e.key!=='Enter'||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||!box.contains(e.target))return;
  }else if(!send()?.contains(e.target))return;
  const q=clean(box.innerText);
+ if(idx!==0&&!/^TUO\?\s/i.test(q))return;
  if(!q||q.includes('TUO | Tarkistettu')||q.includes('TUO-haku ei löytänyt'))return;
  e.preventDefault();e.stopImmediatePropagation();
  if(busy)return;
  busy=true;
  const url=location.href;
  try{
-  const result=await chrome.runtime.sendMessage({question:q});
+  const result=await chrome.runtime.sendMessage({question:q.replace(/^TUO\?\s+/i,'')});
   if(location.href!==url||!box.isConnected||clean(box.innerText)!==q||!document.hasFocus())return;
   if(result==null)throw Error();
   const context=result?result.replace(/Kysymys:\s*$/,''):'TUO-haku ei löytänyt osumia tarkistetuista otteista. Kerro tästä rajauksesta.';
