@@ -144,6 +144,11 @@ def main():
                 if f and f.get('version')==v['v'] and f.get('capabilities',{}).get('canDownload') and not f.get('resourceKey') and 0<=time.time()-v['ts']<(432000 if f['mimeType'] in IMAGES else 129600):
                     sealed[k]=v
     except Exception:print('No usable prior topic index')
+    diagnostics={k:dict(status='deferred' if opaque(k) not in sealed else sealed[opaque(k)].get('status','indexed'),title=f.get('name',''),kind=f['mimeType'],version=f.get('version',''),id=k) for k,f in files.items()}
+    for k,f in files.items():
+        if f['mimeType'] not in SUPPORTED:diagnostics[k]['status']='unsupported-or-shortcut'
+        elif f.get('resourceKey'):diagnostics[k]['status']='resource-key-held'
+        elif not f.get('capabilities',{}).get('canDownload'):diagnostics[k]['status']='restricted'
     def process(group):
         f=next((x for x in group if x['id'] in catalog),group[0])
         status,pages=parse(f)
@@ -157,6 +162,7 @@ def main():
             k=item['id']
             topics.pop(k,None)
             tag=opaque(k)
+            diagnostics[k]['status']=status
             sealed.pop(tag,None)
             if any(pages) and item.get('version','').isdigit() and item.get('capabilities',{}).get('canDownload') and not item.get('resourceKey') and re.fullmatch('[a-zA-Z0-9_-]+',k):
                 aad=tag+':'+item['version']
@@ -166,6 +172,7 @@ def main():
                 if safe:
                     record['content']=seal.payload(dict(title=item['name'],modified=item.get('modifiedTime',''),pages=safe),aad+':content')
                 sealed[tag]=record
+                diagnostics[k]['status']=status if safe else 'screened-no-full-text'
                 # Retain earlier public hint IDs only for backward compatibility.
                 if k in legacy and item['mimeType'] in (PDF,word):
                     topics[k]=dict(v=item['version'],ts=record['ts'],pdf=item['mimeType']==PDF,hits=hits,words=seal(pages,k+':'+item['version']))
@@ -177,12 +184,24 @@ def main():
     shard=int(os.environ.get('TUO_SHARD',int(time.time()//21600)%4))
     image_shard=int(time.time()//21600)%16
     def bucket(g,mod):return int(hashlib.sha256(min(x['id'] for x in g).encode()).hexdigest(),16)%mod
-    docs_due=[g for g in rest if g[0]['mimeType'] not in IMAGES and bucket(g,4)==shard]
-    images_due=[g for g in rest if g[0]['mimeType'] in IMAGES and bucket(g,16)==image_shard]
+    # Newly modified documents take priority across the rotation. The isolated test fixture is always checked.
+    from datetime import datetime
+    def recent(g):
+        for f in g:
+            if f.get('name','').startswith('KEINOTEKOINEN FINALIS'):return True
+            try:
+                age=time.time()-datetime.fromisoformat(f['modifiedTime'].replace('Z','+00:00')).timestamp()
+                if 0<=age<86400 and opaque(f['id']) not in sealed:return True
+            except (KeyError,ValueError):pass
+        return False
+    urgent=[g for g in rest if recent(g)][:40]
+    urgent_ids={id(g) for g in urgent}
+    docs_due=[g for g in rest if id(g) not in urgent_ids and g[0]['mimeType'] not in IMAGES and bucket(g,4)==shard]
+    images_due=[g for g in rest if id(g) not in urgent_ids and g[0]['mimeType'] in IMAGES and bucket(g,16)==image_shard]
     # Process changed/missing documents ahead of routine rechecks within a fixed request budget.
     docs_due.sort(key=lambda g:all(opaque(x['id']) in sealed and sealed[opaque(x['id'])].get('content') for x in g))
     images_due.sort(key=lambda g:all(opaque(x['id']) in sealed for x in g))
-    ordered=approved+docs_due[:220]+images_due[:95]
+    ordered=approved+urgent+docs_due[:200]+images_due[:95]
     print('TEST RESULT shard',shard,'groups',len(ordered),'approved',len(approved))
     counts['deferred']=sum(map(len,groups.values()))-sum(map(len,ordered))
     with ThreadPoolExecutor(3) as pool:
@@ -197,7 +216,7 @@ def main():
     with open(os.path.join(outdir,'health.json'),'w') as stream:json.dump(health,stream,separators=(',',':'))
     print('TEST RESULT topic documents',len(topics),'pages',sum(len(v['hits']) for v in topics.values()))
     with open(os.path.join(outdir,'topics.json'),'w') as stream:
-        json.dump(dict(terms=terms,records=topics,sealedRecords=sealed,checked=int(time.time())),stream,separators=(',',':'))
+        json.dump(dict(terms=terms,records=topics,sealedRecords=sealed,diagnostics=seal.payload(list(diagnostics.values()),'tuo-diagnostics-v1'),checked=int(time.time())),stream,separators=(',',':'))
     print('TEST RESULT inventory',len(files),'distinct document groups',len(groups),'status',dict(counts))
     print('TEST RESULT reviewed sources',len(docs),'passages',sum(len(d['passages']) for d in docs))
     if 'TUO_SHARD' in os.environ and any(k.startswith('http-403') for k in counts):raise SystemExit('Drive download audit failed')
