@@ -1,23 +1,20 @@
 # TUO Knowledge Hub
 
-Erillinen julkinen testiympäristö. Sisältö on kokonaan kuvitteellista eikä tämä ole TUOn virallinen materiaalipankki.
+Erillinen julkinen GitHub Pages -testiympäristö sekä salattua aineistoa paikallisessa Chrome-laajennuksessa käyttävä Copilot-haku. **Versio 0.7.0, tuotantohyväksyntä NO-GO.**
 
-## Vaihe 1
-- GitHub Pages -julkaisu: GitHub Actions rakentaa `main`-haaran `docs`-hakemistosta sallitut testitiedostot.
-- Palvelimelta saatava staattinen HTML, sivun lähdelinkit, canonical-osoitteet, sivustokartta.
-- Testisivuston osoite: https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/
+- [PROJECT FINALIS – tulokset ja avoimet portit](FINALIS-STATUS.md)
+- [Palautus ja käyttö](recovery/README.md)
+- [Ajot](https://github.com/toiminnanjohtaja-hub/TUO-Knowledge-Hub/actions/workflows/test-pages.yml)
+- [Terveystila](https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/health.json)
 
-## Testiautomaatio
+## Arkkitehtuuri
 
-- [Työnkulku](.github/workflows/test-pages.yml) suoritetaan tavallisella GitHubin Ubuntu-pilviajopalvelimella, kun `docs/**` tai testijulkaisun työnkulkutiedosto muuttuu main-haarassa, tai käsin Actions-välilehdeltä.
-- Keinoaineiston tarkistus estää muiden kuin nimettyjen testitiedostojen julkaisun. Tämä on testirajaus, **ei** tuotannon tietosuoja- tai julkisuustarkastus.
-- GitHub Actionsiin toimitettu IndexNow-varmennustunniste (`INDEXNOW_TEST_KEY`) lisätään vain julkaisuartifaktiin. Julkisesti noudettavissa oleva varmennustiedosto on IndexNow-vastuualueen todistus, ei GitHub-, Microsoft- tai Google-tunnus. Artifaktin säilytys 1 päivä.
-- Bing Webmaster Toolsin julkinen sivustokohtainen `msvalidate.01`-meta-omistajuustodiste muodostetaan rakennuksessa GitHub Actions -asetuksesta `BING_SITE_VERIFICATION`; varmennusarvoa ei kirjoiteta Git-historiaan eikä lokiin. Todiste ei ole tilin tunnus, käyttöoikeus Google Driveen eikä API-avain.
-- Julkaisun jälkeen työnkulku tarkistaa molemmat HTTPS-sivut ja varmennustiedoston sekä ilmoittaa niiden kaksi URL-osoitetta IndexNow'lle. HTTP 200/202 ei takaa hakukoneindeksointia.
-- Jos tarkistus tai ilmoitus epäonnistuu, ajo merkitään epäonnistuneeksi. Testissä ei vielä synkronoida Drivea eikä käytetä ajastettua tuotantosynkronointia.
-- Katso [hyväksyntätilanne](ACCEPTANCE-STATUS.md).
+Google Drive -materiaalipankki → Drive API Standard Tier → GitHub Actions (tavallinen Ubuntu-ajopalvelin, 6 h) → salattu kysymyskohtainen hakemisto Pagesissa → paikallinen Chrome-laajennus → neljä TUOn Copilot Chat Basic -agenttia.
 
-## Hyväksyntäportti
-Tuotantomateriaaleja, API-avaimia tai henkilötietoja ei julkaista. Tuotantoon siirrytään vasta, kun erillisen Microsoft 365 Copilot Chat Basic -testiagentin julkaisu, tietolähdehaku, lähdeviittaus ja muuttuneen tiedon löytäminen on todennettu. Testiagenttiin ei kirjata testitunnuksia tai vastauksia.
+Testi-HTML on keinotekoinen ja erillinen. Vain aikaisemmin nimenomaisesti hyväksyttyjen tekstijaksojen selväkielinen syöte, vanhaa aihehakemiston metatietoa ja uusi salattu kokoteksti ovat käytössä. Älä julkaise avaimia, henkilötietoja tai luottamuksellista aineistoa. Bing/IndexNow-testisivun omistajuus- ja ilmoitusmekanismi ei ole laajennuksen käytön edellytys.
 
-Katso [testiprotokolla](TEST-PROTOCOL.md). GitHub Pages ei automaattisesti takaa Bing-indeksointia eikä Copilot-hakutuloksia.
+## Ajo ja hyväksyntä
+
+[Työnkulku](.github/workflows/test-pages.yml) suoritetaan 6 tunnin välein ja määritellyistä koodimuutoksista. Synteettiset testit ennen julkaisua; Drive-aineiston täydellinen inventaario, versiotarkistus, rajattu poiminta ja salattu välimuisti. Puutteellinen inventaario estää uuden julkaisun; tilapäinen latausvirhe ei tee vanhentunutta syötettä ajantasaiseksi. Katso hyväksyntäraportista todellinen kattavuus ja avoimet virheet.
+
+Vanhat [hyväksyntätila](ACCEPTANCE-STATUS.md) ja [testiprotokolla](TEST-PROTOCOL.md) kuvaavat alkuvaiheita. Uusin tilanne on FINALIS-STATUS.md.
