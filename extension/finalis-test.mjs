@@ -1,0 +1,45 @@
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+import {webcrypto} from 'node:crypto';
+import {deflateSync} from 'node:zlib';
+import assert from 'node:assert/strict';
+const crypto=webcrypto;
+const pair=await crypto.subtle.generateKey({name:'RSA-OAEP',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['encrypt','decrypt']);
+const localSearchKey=await crypto.subtle.exportKey('jwk',pair.privateKey);
+const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},true,['encrypt','decrypt']);
+const b64=x=>Buffer.from(x).toString('base64');
+const wrap=b64(await crypto.subtle.encrypt({name:'RSA-OAEP'},pair.publicKey,await crypto.subtle.exportKey('raw',key)));
+async function seal(value,aad){
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ return [wrap,b64(iv),b64(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:new TextEncoder().encode(aad)},key,deflateSync(JSON.stringify(value))))];
+}
+const stamp=Math.floor(Date.now()/1000),records={};
+const doc={title:'Testi',source:'https://drive.google.com/file/d/testapproved0000/view',revision:'1',passages:[{page:1,text:'Erillinen hyväksytty lähde.'}]};
+const context={chrome:{runtime:{onMessage:{addListener(){}}}},crypto,TextEncoder,Uint8Array,atob,Blob,Response,DecompressionStream,localSearchKey,AbortSignal,fetch:async(url)=>Response.json(url.endsWith('bank.json')?{checked:stamp,documents:[doc]}:{checked:stamp,terms,records})};
+const {build,queryTerms,selectPassages,vocabulary:terms}=vm.runInNewContext(readFileSync('extension/source.js','utf8')+'\n;({build,queryTerms,selectPassages,vocabulary})',context);
+const keys=[];
+for(let i=0;i<100;i++){
+ const w='koe'+String.fromCharCode(97+Math.floor(i/26))+String.fromCharCode(97+i%26)+'seloste';
+ keys.push(w);
+ const p={title:'Keinotekoinen '+w,pages:{'1':['Ohjekohta '+w+' kertoo tuloksen '+i+'.']}};
+ const chosen=selectPassages(p,queryTerms(w),{});
+ assert.equal(chosen[0].page,'1');assert.ok(chosen[0].text.includes(w));
+}
+console.log('PASS 100 synthetic question-specific passage selections');
+for(const [i,w] of keys.slice(0,12).entries()){
+ const id='testdocument'+String(i).padStart(3,'0'),v='1';
+ records[id]={v,ts:stamp,pdf:true,status:'readable',hits:{'1':[]},words:await seal({'1':w+' tulos'},id+':'+v),content:await seal({title:'Koedokumentti',pages:{'1':[w+' tulos '+i]}},id+':'+v+':content')};
+}
+for(const [i,w] of keys.slice(0,12).entries()){
+ const r=await build(w);
+ assert.ok(r.includes(w+' tulos '+i));assert.ok(r.includes('testdocument'+String(i).padStart(3,'0')));assert.ok(r.length<13800);
+}
+const id='testdocument000';
+records[id]={v:'2',ts:stamp,pdf:true,hits:{'1':[]},words:await seal({'1':keys[0]},id+':2'),content:await seal({title:'Uusi testiversio',pages:{'1':[keys[0]+' MUUTETTU arvo 983675']}},id+':2:content')};
+assert.ok((await build(keys[0])).includes('MUUTETTU arvo 983675'));
+delete records[id];
+assert.ok(!(await build(keys[0])).includes('983675'));
+assert.ok(!selectPassages({title:'Koe',pages:{'1':['salasana '+keys[0]]}},queryTerms(keys[0]),{}).length);
+assert.ok(selectPassages({title:'Koe',pages:{'1':['talousarvio sisältää menot']}},queryTerms('budjetti'),{}).length);
+assert.ok(selectPassages({title:'Koe',pages:{'1':['jäsenmaksu sisältää etuja']}},queryTerms('jäsenmaksusta'),{}).length);
+console.log('PASS encrypted end-to-end search, source links, changed record, deletion, privacy, synonyms and Finnish inflection');
