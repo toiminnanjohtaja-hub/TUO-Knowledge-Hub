@@ -1,16 +1,16 @@
-"""Read-only candidate screening. No source text, titles or IDs leave the runner."""
+"""Public Drive read-only sync. Only reviewed spans are plaintext; other safe chunks are encrypted for the local extension."""
 import os, json, urllib.request, urllib.parse, time, re, subprocess, hashlib, unicodedata, sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 key=os.environ.pop('DRIVE_PUBLIC_KEY')
-limit=1450
+limit=1000
 lock=Lock()
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args): return None
-def get(f,query,media=False):
+def get(f,query,media=False,export=False):
     global limit
     assert re.fullmatch('[a-zA-Z0-9_-]+',f['id'])
-    url='https://www.googleapis.com/drive/v3/files'+('/'+f['id'] if media else '')+'?'+urllib.parse.urlencode(query)
+    url='https://www.googleapis.com/drive/v3/files'+('/'+f['id']+('/export' if export else '') if media else '')+'?'+urllib.parse.urlencode(query)
     h={'X-Goog-Api-Key':key}
     if f.get('resourceKey'): h['X-Goog-Drive-Resource-Keys']=f['id']+'/'+f['resourceKey']
     for attempt in range(3):
@@ -43,7 +43,7 @@ def get(f,query,media=False):
         except OSError: pass
     raise ValueError()
 def children(f):
-    opts=dict(q="'"+f['id']+"' in parents and trashed=false",supportsAllDrives='true',includeItemsFromAllDrives='true',pageSize=1000,fields='nextPageToken,incompleteSearch,files(id,version,mimeType,resourceKey,size,md5Checksum,capabilities(canDownload))')
+    opts=dict(q="'"+f['id']+"' in parents and trashed=false",supportsAllDrives='true',includeItemsFromAllDrives='true',pageSize=1000,fields='nextPageToken,incompleteSearch,files(id,name,version,mimeType,resourceKey,size,md5Checksum,modifiedTime,parents,shortcutDetails(targetId,targetMimeType,targetResourceKey),capabilities(canDownload))')
     out=[]
     while True:
         r=get(f,opts)
@@ -76,35 +76,19 @@ def walk():
     return files
 pdf='application/pdf'
 word='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+from extractor import extract_data,safe_chunks,SUPPORTED,IMAGES,EXPORT,PDF
 def parse(f):
     try:
-        if not f.get('capabilities',{}).get('canDownload') or not 0<int(f['size'])<=24000000:return 'restricted-or-large',[]
-        raw=get(f,dict(alt='media',supportsAllDrives='true'),True)
-        if len(raw)!=int(f['size']) or hashlib.md5(raw).hexdigest()!=f['md5Checksum']:return 'mismatch',[]
-        if f['mimeType']==pdf:
-            if not raw.startswith(b'%PDF-'):return 'invalid',[]
-            cmd=['prlimit','--as=536870912','--cpu=20','--','pdftotext','-layout','-','-']
-            result=subprocess.run(cmd,input=raw,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=25,env={'PATH':'/usr/bin:/bin'},check=True)
-            data=result.stdout.decode().split('\f')
-            if data and not data[-1].strip():data.pop()
+        if not f.get('capabilities',{}).get('canDownload'):return 'restricted',[]
+        mime=f['mimeType']
+        if mime in EXPORT:
+            raw=get(f,dict(mimeType=EXPORT[mime]),True,True)
+            mime=EXPORT[mime]
         else:
-            with zipfile.ZipFile(io.BytesIO(raw)) as z:
-                if z.getinfo('word/document.xml').file_size>8000000:return 'large-xml',[]
-                xml=z.read('word/document.xml')
-                if b'<!' in xml:return 'review-xml',[]
-                data=[' '.join(ET.fromstring(xml).itertext())]
-        pages=[' '.join(unicodedata.normalize('NFC',p).split()) for p in data]
-        if (not pages or not any(pages)) and f['mimeType']==pdf:
-            if not pages or len(pages)>20:return 'ocr-review',[]
-            env={'PATH':'/usr/bin:/bin','OMP_THREAD_LIMIT':'1'}
-            def run(args,data):
-                return subprocess.run(['prlimit','--as=805306368','--cpu=30','--']+args,input=data,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=35,env=env,check=True).stdout
-            for i in range(len(pages)):
-                img=run(['pdftoppm','-singlefile','-scale-to','2300','-gray','-f',str(i+1),'-l',str(i+1),'-'],raw)
-                pages[i]=' '.join(run(['tesseract','stdin','stdout','-l','fin+swe+eng'],img).decode().split())
-            return ('ocr-review' if all(pages) else 'ocr-incomplete'),[]
-        if not pages or not any(pages):return 'ocr-required',[]
-        return ('partial' if any(not p for p in pages) else 'readable'),pages
+            if not 0<int(f.get('size',0))<=24000000:return 'restricted-or-large',[]
+            raw=get(f,dict(alt='media',supportsAllDrives='true'),True)
+            if len(raw)!=int(f['size']) or hashlib.md5(raw).hexdigest()!=f.get('md5Checksum'):return 'mismatch',[]
+        return extract_data(raw,mime)
     except urllib.error.HTTPError as e:return 'http-'+str(e.code)+'-'+getattr(e,'safe_reason',''),[]
     except subprocess.TimeoutExpired:return 'timeout',[]
     except subprocess.CalledProcessError:return 'parser-failed',[]
@@ -134,8 +118,8 @@ def main():
     groups={}
     counts=Counter()
     for f in files.values():
-        if f['mimeType'] not in (pdf,word):
-            counts['image-held' if f['mimeType'].startswith('image/') else 'other-held']+=1
+        if f['mimeType'] not in SUPPORTED:
+            counts['shortcut-held' if f['mimeType']=='application/vnd.google-apps.shortcut' else 'unsupported-'+f['mimeType'].split('/')[0]]+=1
             continue
         groups.setdefault((f.get('md5Checksum',f['id']),f['mimeType']),[]).append(f)
     docs=[]
@@ -143,11 +127,11 @@ def main():
     try:
         req=urllib.request.Request('https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/topics.json?check='+str(int(time.time())))
         with urllib.request.build_opener(NoRedirect).open(req,timeout=15) as prev:
-            old=json.loads(prev.read(48000000))
+            old=json.loads(prev.read(96000000))
         if old['terms']==terms:
             for k,v in old['records'].items():
                 f=files.get(k)
-                if f and f.get('version')==v['v'] and f.get('capabilities',{}).get('canDownload') and not f.get('resourceKey') and 0<=time.time()-v['ts']<129600:
+                if f and f.get('version')==v['v'] and f.get('capabilities',{}).get('canDownload') and not f.get('resourceKey') and 0<=time.time()-v['ts']<(432000 if f['mimeType'] in IMAGES else 129600):
                     topics[k]=v
     except Exception:print('No usable prior topic index')
     def process(group):
@@ -157,19 +141,32 @@ def main():
         if pages and f['id'] in catalog:
             try:doc=extract(f,pages)
             except Exception:status='verification-failed'
+        # Unreviewed material remains encrypted in transit. Never output private-looking text.
         hits=classify(pages) if pages else {}
         for item in group:
             k=item['id']
             topics.pop(k,None)
             if pages and item.get('version','').isdigit() and item.get('capabilities',{}).get('canDownload') and not item.get('resourceKey') and re.fullmatch('[a-zA-Z0-9_-]+',k):
-                topics[k]=dict(v=item['version'],ts=int(time.time()),pdf=item['mimeType']==pdf,hits=hits,words=seal(pages,k+':'+item['version']))
+                aad=k+':'+item['version']
+                safe=safe_chunks(item.get('name',''),pages)
+                record=dict(v=item['version'],ts=int(time.time()),pdf=item['mimeType'] in (PDF,'application/vnd.google-apps.document','application/vnd.google-apps.presentation'),hits=hits,words=seal(pages,aad),kind=item['mimeType'],status=status)
+                if safe:
+                    record['content']=seal.payload(dict(title=item['name'],modified=item.get('modifiedTime',''),pages=safe),aad+':content')
+                topics[k]=record
         return status,len(group),doc
     ordered=sorted(groups.values(),key=lambda g:not any(x['id'] in catalog for x in g))
     # Keep the approved set current and rotate other download checks over a day.
     approved=[g for g in ordered if any(x['id'] in catalog for x in g)]
     rest=ordered[len(approved):]
     shard=int(os.environ.get('TUO_SHARD',int(time.time()//21600)%4))
-    ordered=approved+[g for g in rest if int(hashlib.sha256(g[0]['id'].encode()).hexdigest(),16)%4==shard]
+    image_shard=int(time.time()//21600)%16
+    def bucket(g,mod):return int(hashlib.sha256(min(x['id'] for x in g).encode()).hexdigest(),16)%mod
+    docs_due=[g for g in rest if g[0]['mimeType'] not in IMAGES and bucket(g,4)==shard]
+    images_due=[g for g in rest if g[0]['mimeType'] in IMAGES and bucket(g,16)==image_shard]
+    # Process changed/missing documents ahead of routine rechecks within a fixed request budget.
+    docs_due.sort(key=lambda g:all(x['id'] in topics and topics[x['id']].get('content') for x in g))
+    images_due.sort(key=lambda g:all(x['id'] in topics for x in g))
+    ordered=approved+docs_due[:220]+images_due[:95]
     print('TEST RESULT shard',shard,'groups',len(ordered),'approved',len(approved))
     counts['deferred']=sum(map(len,groups.values()))-sum(map(len,ordered))
     with ThreadPoolExecutor(3) as pool:
@@ -179,6 +176,9 @@ def main():
     if any(k.startswith('http-403') for k in counts):print('::warning::Drive denied some downloads. Check aggregate reason counts.')
     if len(docs)<len(catalog):print('::warning::Some reviewed documents unavailable. Check source permissions and versions.')
     print('TEST RESULT word indexes',sum(bool(v.get('words')) for v in topics.values()))
+    print('TEST RESULT encrypted content documents',sum(bool(v.get('content')) for v in topics.values()))
+    health=dict(checked=int(time.time()),inventory=len(files),indexed=len(topics),content=sum(bool(v.get('content')) for v in topics.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=1000-limit,reviewed_sources=len(docs),reviewed_passages=sum(len(d['passages']) for d in docs))
+    with open(os.path.join(outdir,'health.json'),'w') as stream:json.dump(health,stream,separators=(',',':'))
     print('TEST RESULT topic documents',len(topics),'pages',sum(len(v['hits']) for v in topics.values()))
     with open(os.path.join(outdir,'topics.json'),'w') as stream:
         json.dump(dict(terms=terms,records=topics,checked=int(time.time())),stream,separators=(',',':'))
@@ -188,7 +188,7 @@ def main():
     return sorted(docs,key=lambda d:d['title'])
 try:docs=main()
 except Exception:
-    print('::warning::Incomplete inventory. Withholding excerpts.')
-    docs=[]
+    print('::error::Incomplete inventory. Keeping last successful deployment; client freshness checks remain active.')
+    raise SystemExit(1)
 with open(os.path.join(outdir,'bank.json'),'w',encoding='utf-8') as out:
     json.dump(dict(checked=int(time.time()),documents=docs),out,ensure_ascii=False)
