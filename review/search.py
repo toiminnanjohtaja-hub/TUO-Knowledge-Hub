@@ -1,5 +1,5 @@
 """Public Drive read-only sync. Only reviewed spans are plaintext; other safe chunks are encrypted for the local extension."""
-import os, json, urllib.request, urllib.parse, time, re, subprocess, hashlib, unicodedata, sys
+import os, json, urllib.request, urllib.parse, time, re, subprocess, hashlib, hmac, unicodedata, sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 key=os.environ.pop('DRIVE_PUBLIC_KEY')
@@ -124,6 +124,10 @@ def main():
         groups.setdefault((f.get('md5Checksum',f['id']),f['mimeType']),[]).append(f)
     docs=[]
     topics={}
+    sealed={}
+    def opaque(id):return hmac.new(key.encode(),('tuo-index-v1:'+id).encode(),hashlib.sha256).hexdigest()
+    known={opaque(k):f for k,f in files.items()}
+    legacy=set(catalog)
     try:
         req=urllib.request.Request('https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/topics.json?check='+str(int(time.time())))
         with urllib.request.build_opener(NoRedirect).open(req,timeout=15) as prev:
@@ -132,7 +136,13 @@ def main():
             for k,v in old['records'].items():
                 f=files.get(k)
                 if f and f.get('version')==v['v'] and f.get('capabilities',{}).get('canDownload') and not f.get('resourceKey') and 0<=time.time()-v['ts']<(432000 if f['mimeType'] in IMAGES else 129600):
-                    topics[k]=v
+                    if f['mimeType'] in (PDF,word):
+                        legacy.add(k)
+                        topics[k]={a:b for a,b in v.items() if a!='content'}
+            for k,v in old.get('sealedRecords',{}).items():
+                f=known.get(k)
+                if f and f.get('version')==v['v'] and f.get('capabilities',{}).get('canDownload') and not f.get('resourceKey') and 0<=time.time()-v['ts']<(432000 if f['mimeType'] in IMAGES else 129600):
+                    sealed[k]=v
     except Exception:print('No usable prior topic index')
     def process(group):
         f=next((x for x in group if x['id'] in catalog),group[0])
@@ -146,13 +156,19 @@ def main():
         for item in group:
             k=item['id']
             topics.pop(k,None)
-            if pages and item.get('version','').isdigit() and item.get('capabilities',{}).get('canDownload') and not item.get('resourceKey') and re.fullmatch('[a-zA-Z0-9_-]+',k):
-                aad=k+':'+item['version']
+            tag=opaque(k)
+            sealed.pop(tag,None)
+            if any(pages) and item.get('version','').isdigit() and item.get('capabilities',{}).get('canDownload') and not item.get('resourceKey') and re.fullmatch('[a-zA-Z0-9_-]+',k):
+                aad=tag+':'+item['version']
                 safe=safe_chunks(item.get('name',''),pages)
-                record=dict(v=item['version'],ts=int(time.time()),pdf=item['mimeType'] in (PDF,'application/vnd.google-apps.document','application/vnd.google-apps.presentation'),hits=hits,words=seal(pages,aad),kind=item['mimeType'],status=status)
+                rows={str(i):' '.join(sorted(set(re.findall(r'(?<![\w@.])[a-zåäö0-9]{4,40}(?![\w@.])',p.lower())))) for i,p in enumerate(pages[:2000],1) if p}
+                record=dict(v=item['version'],ts=int(time.time()),kind=item['mimeType'],status=status,opaque=True,words=seal.payload(dict(id=k,rows=rows,hits=hits,pdf=item['mimeType'] in (PDF,'application/vnd.google-apps.document','application/vnd.google-apps.presentation')),aad))
                 if safe:
                     record['content']=seal.payload(dict(title=item['name'],modified=item.get('modifiedTime',''),pages=safe),aad+':content')
-                topics[k]=record
+                sealed[tag]=record
+                # Retain earlier public hint IDs only for backward compatibility.
+                if k in legacy and item['mimeType'] in (PDF,word):
+                    topics[k]=dict(v=item['version'],ts=record['ts'],pdf=item['mimeType']==PDF,hits=hits,words=seal(pages,k+':'+item['version']))
         return status,len(group),doc
     ordered=sorted(groups.values(),key=lambda g:not any(x['id'] in catalog for x in g))
     # Keep the approved set current and rotate other download checks over a day.
@@ -164,8 +180,8 @@ def main():
     docs_due=[g for g in rest if g[0]['mimeType'] not in IMAGES and bucket(g,4)==shard]
     images_due=[g for g in rest if g[0]['mimeType'] in IMAGES and bucket(g,16)==image_shard]
     # Process changed/missing documents ahead of routine rechecks within a fixed request budget.
-    docs_due.sort(key=lambda g:all(x['id'] in topics and topics[x['id']].get('content') for x in g))
-    images_due.sort(key=lambda g:all(x['id'] in topics for x in g))
+    docs_due.sort(key=lambda g:all(opaque(x['id']) in sealed and sealed[opaque(x['id'])].get('content') for x in g))
+    images_due.sort(key=lambda g:all(opaque(x['id']) in sealed for x in g))
     ordered=approved+docs_due[:220]+images_due[:95]
     print('TEST RESULT shard',shard,'groups',len(ordered),'approved',len(approved))
     counts['deferred']=sum(map(len,groups.values()))-sum(map(len,ordered))
@@ -176,12 +192,12 @@ def main():
     if any(k.startswith('http-403') for k in counts):print('::warning::Drive denied some downloads. Check aggregate reason counts.')
     if len(docs)<len(catalog):print('::warning::Some reviewed documents unavailable. Check source permissions and versions.')
     print('TEST RESULT word indexes',sum(bool(v.get('words')) for v in topics.values()))
-    print('TEST RESULT encrypted content documents',sum(bool(v.get('content')) for v in topics.values()))
-    health=dict(checked=int(time.time()),inventory=len(files),indexed=len(topics),content=sum(bool(v.get('content')) for v in topics.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=1000-limit,reviewed_sources=len(docs),reviewed_passages=sum(len(d['passages']) for d in docs))
+    print('TEST RESULT encrypted content documents',sum(bool(v.get('content')) for v in sealed.values()))
+    health=dict(checked=int(time.time()),inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=1000-limit,reviewed_sources=len(docs),reviewed_passages=sum(len(d['passages']) for d in docs))
     with open(os.path.join(outdir,'health.json'),'w') as stream:json.dump(health,stream,separators=(',',':'))
     print('TEST RESULT topic documents',len(topics),'pages',sum(len(v['hits']) for v in topics.values()))
     with open(os.path.join(outdir,'topics.json'),'w') as stream:
-        json.dump(dict(terms=terms,records=topics,checked=int(time.time())),stream,separators=(',',':'))
+        json.dump(dict(terms=terms,records=topics,sealedRecords=sealed,checked=int(time.time())),stream,separators=(',',':'))
     print('TEST RESULT inventory',len(files),'distinct document groups',len(groups),'status',dict(counts))
     print('TEST RESULT reviewed sources',len(docs),'passages',sum(len(d['passages']) for d in docs))
     if 'TUO_SHARD' in os.environ and any(k.startswith('http-403') for k in counts):raise SystemExit('Drive download audit failed')
