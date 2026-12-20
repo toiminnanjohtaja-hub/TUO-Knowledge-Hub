@@ -5,25 +5,36 @@ from threading import Lock
 key=os.environ.pop('DRIVE_PUBLIC_KEY')
 limit=1000
 lock=Lock()
+next_request=0.0
+cooldown_until=0.0
+class RequestBudgetExhausted(Exception): pass
+class RetryExhausted(Exception):
+    def __init__(self,status):self.status=status
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args): return None
 def get(f,query,media=False,export=False):
-    global limit
+    global limit,next_request,cooldown_until
     assert re.fullmatch('[a-zA-Z0-9_-]+',f['id'])
     url='https://www.googleapis.com/drive/v3/files'+('/'+f['id']+('/export' if export else '') if media else '')+'?'+urllib.parse.urlencode(query)
     h={'X-Goog-Api-Key':key}
     if f.get('resourceKey'): h['X-Goog-Drive-Resource-Keys']=f['id']+'/'+f['resourceKey']
+    last_status='network'
     for attempt in range(3):
+        # Respect shared server limits across workers, including temporary blocks.
         with lock:
+            if limit<=0:raise RequestBudgetExhausted()
             limit-=1
-            if limit<0: raise ValueError()
-        time.sleep(0.22+attempt**2)
+            now=time.monotonic()
+            start=max(now,next_request,cooldown_until)
+            next_request=start+0.65
+        time.sleep(max(0,start-time.monotonic())+attempt**2)
         try:
             with urllib.request.build_opener(NoRedirect).open(urllib.request.Request(url,headers=h),timeout=18) as res:
                 b=res.read(24000001)
                 if len(b)>24000000: raise ValueError()
                 return b if media else json.loads(b)
         except urllib.error.HTTPError as e:
+            last_status='http-'+str(e.code)
             if e.code==403:
                 raw_error=e.read(16384)
                 try:
@@ -37,11 +48,20 @@ def get(f,query,media=False,export=False):
                             break
                 if not isinstance(reason,str) or not re.fullmatch('[a-zA-Z][a-zA-Z0-9_]{1,48}',reason) or reason==key: reason='other'
                 e.safe_reason=reason
+                if 'automatedQueries' in reason or 'unusualTraffic' in reason:
+                    # No alternate endpoint, identity, network or bypass. Cool down and defer.
+                    with lock:cooldown_until=max(cooldown_until,time.monotonic()+30)
+                    raise
                 if reason not in ('rateLimitExceeded','userRateLimitExceeded') or attempt==2:raise
                 time.sleep(5*(attempt+1))
             elif e.code<500 and e.code!=429: raise
-        except OSError: pass
-    raise ValueError()
+            else:
+                value=e.headers.get('Retry-After','')
+                pause=min(60,int(value)) if value.isdigit() else 5*(attempt+1)
+                with lock:cooldown_until=max(cooldown_until,time.monotonic()+pause)
+                if attempt==2:raise
+        except OSError:last_status='network'
+    raise RetryExhausted(last_status)
 def children(f):
     opts=dict(q="'"+f['id']+"' in parents and trashed=false",supportsAllDrives='true',includeItemsFromAllDrives='true',pageSize=1000,fields='nextPageToken,incompleteSearch,files(id,name,version,mimeType,resourceKey,size,md5Checksum,modifiedTime,parents,shortcutDetails(targetId,targetMimeType,targetResourceKey),capabilities(canDownload))')
     out=[]
@@ -90,6 +110,8 @@ def parse(f):
             if len(raw)!=int(f['size']) or hashlib.md5(raw).hexdigest()!=f.get('md5Checksum'):return 'mismatch',[]
         return extract_data(raw,mime)
     except urllib.error.HTTPError as e:return 'http-'+str(e.code)+'-'+getattr(e,'safe_reason',''),[]
+    except RequestBudgetExhausted:return 'request-budget',[]
+    except RetryExhausted as e:return e.status,[]
     except subprocess.TimeoutExpired:return 'timeout',[]
     except subprocess.CalledProcessError:return 'parser-failed',[]
     except Exception:return 'review',[]
