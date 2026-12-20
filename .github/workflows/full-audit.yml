@@ -1,4 +1,4 @@
-name: Full document audit
+name: Drive document audit with reason codes
 on:
   workflow_dispatch:
   push:
