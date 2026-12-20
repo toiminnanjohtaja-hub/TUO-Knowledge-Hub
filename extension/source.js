@@ -9,7 +9,7 @@ function rank(documents,question){
    const body=words(p.text);
    let score=0,matched=0;
    for(const t of terms){
-    const same=w=>w===t||(!/\d/.test(t)&&t.length>=6&&w.startsWith(t.slice(0,Math.max(5,t.length-4))));
+    const same=w=>w===t||(!/\d/.test(t)&&t.length>=6&&w.startsWith(t.slice(0,Math.max(7,t.length-5))));
     if(body.some(same)){score+=body.includes(t)?6:4;matched++}
     if(title.some(same))score+=3;
    }
