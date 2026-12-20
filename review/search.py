@@ -150,22 +150,32 @@ def main():
     def opaque(id):return hmac.new(key.encode(),('tuo-index-v1:'+id).encode(),hashlib.sha256).hexdigest()
     known={opaque(k):f for k,f in files.items()}
     legacy=set(catalog)
+    def merge_cache(old):
+        if old.get('terms')!=terms:return
+        def eligible(f,v):
+            return f and f.get('version')==v['v'] and f.get('capabilities',{}).get('canDownload') and not f.get('resourceKey') and 0<=time.time()-v['ts']<(432000 if f['mimeType'] in IMAGES else 129600)
+        for k,v in old.get('records',{}).items():
+            f=files.get(k)
+            if eligible(f,v) and f['mimeType'] in (PDF,word) and v['ts']>topics.get(k,{}).get('ts',0):
+                legacy.add(k)
+                topics[k]={a:b for a,b in v.items() if a!='content'}
+        for k,v in old.get('sealedRecords',{}).items():
+            f=known.get(k)
+            if eligible(f,v) and v['ts']>sealed.get(k,{}).get('ts',0):
+                sealed[k]=v
     try:
         req=urllib.request.Request('https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/topics.json?check='+str(int(time.time())))
         with urllib.request.build_opener(NoRedirect).open(req,timeout=15) as prev:
-            old=json.loads(prev.read(96000000))
-        if old['terms']==terms:
-            for k,v in old['records'].items():
-                f=files.get(k)
-                if f and f.get('version')==v['v'] and f.get('capabilities',{}).get('canDownload') and not f.get('resourceKey') and 0<=time.time()-v['ts']<(432000 if f['mimeType'] in IMAGES else 129600):
-                    if f['mimeType'] in (PDF,word):
-                        legacy.add(k)
-                        topics[k]={a:b for a,b in v.items() if a!='content'}
-            for k,v in old.get('sealedRecords',{}).items():
-                f=known.get(k)
-                if f and f.get('version')==v['v'] and f.get('capabilities',{}).get('canDownload') and not f.get('resourceKey') and 0<=time.time()-v['ts']<(432000 if f['mimeType'] in IMAGES else 129600):
-                    sealed[k]=v
+            merge_cache(json.loads(prev.read(96000000)))
     except Exception:print('No usable prior topic index')
+    # Recent successful artifacts recover a transiently degraded index. Every cached
+    # record is filtered by the current complete anonymous inventory and exact version.
+    from pathlib import Path
+    for cache in sorted(Path(outdir).glob('recover-topics-*.json')):
+        try:
+            if cache.stat().st_size<=96000000:merge_cache(json.loads(cache.read_text()))
+        except Exception:print('Ignoring invalid historical cache')
+    print('TEST RESULT validated prior encrypted records',len(sealed))
     diagnostics={k:dict(status='deferred' if opaque(k) not in sealed else sealed[opaque(k)].get('status','indexed'),title=f.get('name',''),kind=f['mimeType'],version=f.get('version',''),id=k) for k,f in files.items()}
     for k,f in files.items():
         if f['mimeType'] not in SUPPORTED:diagnostics[k]['status']='unsupported-or-shortcut'
@@ -182,9 +192,14 @@ def main():
         hits=classify(pages) if pages else {}
         for item in group:
             k=item['id']
-            topics.pop(k,None)
             tag=opaque(k)
             diagnostics[k]['status']=status
+            transient= status in ('network','request-budget','timeout') or status.startswith(('http-429','http-5')) or any(x in status for x in ('automatedQueries','unusualTraffic','rateLimitExceeded','userRateLimitExceeded'))
+            if transient and not pages:
+                # Reuse only an already filtered exact-version cache. Never renew its timestamp.
+                if tag in sealed or k in topics:diagnostics[k]['status']='cached-after-'+status
+                continue
+            topics.pop(k,None)
             sealed.pop(tag,None)
             if any(pages) and item.get('version','').isdigit() and item.get('capabilities',{}).get('canDownload') and not item.get('resourceKey') and re.fullmatch('[a-zA-Z0-9_-]+',k):
                 aad=tag+':'+item['version']
