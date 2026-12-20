@@ -1,4 +1,7 @@
-if(typeof importScripts==='function')importScripts('local-key.js');
+if(typeof importScripts==='function'){
+ importScripts('local-key.js');
+ try{importScripts('sharepoint-pilot.js','sharepoint-local.js');}catch{/* Optional local-only pilot; Drive remains unchanged. */}
+}
 const unpack=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
 let privateKey;
 async function unseal(d,id,keys,field='words'){
@@ -170,5 +173,8 @@ async function build(question){
 }
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
  if(typeof msg?.question!=='string'||!msg.question.trim()||sender.id!==chrome.runtime.id)return false;
+ if(typeof sharePointPilotConfig!=='undefined'&&typeof isSharePointProbe==='function'&&isSharePointProbe(msg.question)){
+  sharePointProbe(msg.question,sharePointPilotConfig).then(reply,()=>reply(null));return true;
+ }
  build(msg.question).then(reply,()=>reply(null));return true;
 });
