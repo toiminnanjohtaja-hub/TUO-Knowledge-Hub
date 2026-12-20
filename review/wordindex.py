@@ -2,7 +2,7 @@ import base64,zlib,os,json,re
 from cryptography.hazmat.primitives import hashes,serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-pub=serialization.load_pem_public_key(b"""-----BEGINPUBLIC KEY-----
+pub=serialization.load_pem_public_key(b"""-----BEGIN PUBLIC KEY-----
 MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAiSnKot7/NfUrTfXGd8zk
 MzA462bM824Tvo0v8KCSAyP2OKcEz5mSa5LdFOxtezfaqvXWa+4c2r12qMCWup9P
 UMpaW49SaEH8gbp/fQR9MV72kEFFTRCIENfC9L86Rp0GwCxf+PdwaXNxA8Llu1Dw
