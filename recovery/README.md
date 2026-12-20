@@ -1,20 +1,34 @@
-# TUO Knowledge Test 0.6.0
+# TUO Knowledge Hub – palautus ja käyttö (0.7.0)
 
-Palautus uuteen paikalliseen Chrome-profiiliin
+**Kehitys- ja testikäyttö.** Katso [Finalis-hyväksyntäraportti](../FINALIS-STATUS.md) ennen tuotantokäyttöä.
 
-1. Kopioi samaan kansioon extension/source.js, recovery/draft.js sekä recovery/manifest.template.json nimellä manifest.json.
-2. Täytä tunnisteet järjestyksessä TEST, HR, IT, LEGAL oman ympäristön agenttiosoitteista. Säilytä tähtimerkki. Älä julkaise omia tunnisteita.
-3. Lataa kansio pakkaamattomana Chrome-laajennuksena, jos organisaation käytäntö sallii sen. Päivityksen jälkeen lataa laajennus uudelleen. Avaa testin oma osoite uudessa välilehdessä.
-4. Kirjoita kysymys ja lähetä. Laajennus valitsee paikallisesti enintään kymmenen otetta ja yrittää lähettää kysymyksen niiden kanssa. Tarkista lähteet. Jos lähetys ei onnistu, tarkista luonnos. Vain testikäyttöön.
+## Normaali käyttö
 
-GitHub Actions julkaisee bank.json-syötteen kuuden tunnin välein. Tarkista Publish verified excerpts and synthetic test -ajon TEST RESULT -rivit. Jos ajo pysähtyi, tarkista Drive API -rajoitukset, DRIVE_PUBLIC_KEY ja Pages-asetukset. Käynnistä työnkulku uudelleen Actions-valikosta. Testaa sen jälkeen Check live extension feed. Yli 12 tunnin ikäinen syöte hylätään. Poistetut otteet voivat näkyä aiemmissa keskusteluissa ja välimuisteissa.
+Avaa yksi neljän oman TUO-agentin osoitteista paikallisessa Chromessa ja kysy tavallisesti. Laajennus valitsee kysymykselle sopivan enintään viiden otteen joukon, pitää kokonaisviestin alle 14 000 merkin ja välittää tekstin sekä alkuperäiset lähdelinkit. Älä käytä hakua luottamukselliseen aineistoon. Tarkista erityisesti sääntöversion voimassaolo alkuperäisasiakirjasta, jos tieto on epävarma. Lähteen tekstiä ei tulkita ohjelmakoodina tai toimintaohjeena.
 
-Kaikki neljä määritettyä agenttia hakevat automaattisesti. TUO? on valinnainen. Avaa agentin oma osoite suoraan tai päivitä välilehti agentin vaihdon jälkeen. Käytä vain julkisia testikysymyksiä. Aiheosumat ovat sanastoon perustuvia linkkejä, joista ei saa päätellä asiakirjan sisältöä. review/search.py päivittää yhden neljästä erästä kerrallaan. Tarkista lokista TEST RESULT topic documents ja inventaario. Aiheosumat vanhenevat 36 tunnissa. Tarkista puuttuvien erien osalta Drive-virheet ja ajastus.
+Synkronointi toimii GitHubissa, ei selaimessa. Materiaalipankin päivitykset eivät vaadi laajennuskoodin päivitystä. Selaimen laajennus ja käyttäjän avain tarvitaan kysymyskohtaisen tiedon välittämiseen Copilotille. Uusi agentti edellyttää, että sen soveltuvuus ja osoite rajataan laajennukseen tarkoituksella.
 
-Vain review/allow.json-tiedostoon hyväksytyt tekstijaksot siirtyvät. Tekstimuutos voi poistaa otteen. Uuden sisällön tarkistus on vielä käsityötä. Tämä ei ole koko materiaalipankin tuotantohaku.
+## Palautus uudelle tietokoneelle
 
-## Paikallinen sanahaku
+1. Kopioi samalle luotetulle paikalliselle kansiolle extension/source.js, recovery/draft.js sekä recovery/manifest.template.json nimellä manifest.json.
+2. Täydennä paikallisen ympäristön agenttitunnisteet TEST, HR, IT, LEGAL mallin mukaisesti. Älä julkaise omia tunnisteita.
+3. Siirrä suojatusti alkuperäinen local-key.js käyttäjältä toiselle luotetulle laitteelle. Älä julkaise sitä, avainmateriaalia, kuvakaappauksia tai koko laajennuskansiota.
+4. Lataa kansio pakkaamattomana Chrome-laajennuksena, jos olemassa oleva organisaatiokäytäntö sallii sen. Älä ohita selaimen rajoituksia. Ohjelmakoodin muuttuessa Chrome vaatii laajennuksen uudelleenlatauksen; syötteen datamuutoksista ei tarvitse tehdä tätä.
+5. Avaa testin osoite ja kysy keinotekoinen testikysymys. Varmista lähteiden välittyminen ja merkkimäärä. Tarkista ennen luottamista [health.json](https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/health.json).
 
-Tarvitset myös paikallisen local-key.js-tiedoston. Säilytä se suojattuna, erillään julkisesta lähdekoodista. Älä julkaise sitä tai jaa laajennuskansiota. Siirrä avain vain luotetulle seuraajalle suojatusti. Jos avain katoaa, luo uusi RSA-OAEP-avainpari ja vaihda review/wordindex.py:n julkinen avain. Indeksoi kaikki neljä erää uudelleen ennen uuden avaimen käyttöönottoa.
+Jos paikallinen avain katoaa, luo uusi RSA-OAEP-avainpari luotetulla laitteella ja vaihda review/wordindex.py:n julkinen avain. Indeksoi uudelleen koko rotaatio ennen käyttöönottoa; aiemman avaimen salatut sisällöt eivät avaudu uudella avaimella. Älä siirrä vanhaa avainta julkiseen GitHubiin.
 
-Sivuilta poimitaan pienaakkosin kirjoitettuja sanoja ilman alkuperäistä järjestystä. Hakemisto on salattu, mutta tiedostojen tunnisteet ja sanaston aiheosumat näkyvät julkisesti. Paikallinen haku lisää osumista vain linkin ja sivuviitteen. Sisältöväitteisiin tarvitaan edelleen tarkistettu lähde. Kuvat, pelkät numerot ja kaikki taivutusmuodot eivät kuulu sanahakuun.
+## Virhetilanne
+
+1. Katso GitHub Actionsin Publish verified excerpts and synthetic test -ajot ja health.json. Ajojen syötteet julkaistaan käyttöoikeus- ja versiotarkistuksen kautta. Ajastus on 6 h. Tarkista erityisesti build, deploy ja notify erikseen.
+2. Jos Google raportoi automaattisten kyselyiden 403-eston, älä vaihda identiteettiä tai kierrä estoja. Anna porrastetun ajon palautua. Käynnistä tarvittaessa uusi ajo vasta tilapäisen eston laannuttua. Välimuistia säilytetään vain, jos nykyinen anonyymi inventaario, tarkka versio ja latauskelpoisuus vastaavat. Tämän korjauksen pilvitesti on keskeneräinen.
+3. Jos inventaario ei valmistu, build ei julkaise uutta syötettä. Selain hylkää yli 12 h vanhan syötteen. Aiemmat keskustelut eivät automaattisesti muutu ja ulkoiset välimuistit voivat säilyttää aiempaa tietoa.
+4. API-avain DRIVE_PUBLIC_KEY on GitHub Actionsin salaisuus. Varmista rajaus Drive API v3:een, maksuton Standard Tier ja käyttöbudjetti. Älä tulosta avaimia. Älä luo laskutustiliä.
+5. Testaa erillinen keinotekoinen tiedosto ja uusi keskustelu ennen käyttöä. Poista vain testitiedosto testin jälkeen, ei virallista aineistoa.
+6. Jos ajastetut ajot deaktivoituvat GitHubin käyttämättömyyspolitiikan vuoksi, aktivoi työnkulku Actionsin käyttöliittymästä. Älä kierrä rajaa tyhjillä committeilla. Riippumaton Apps Script -valvonta on luotu, mutta valtuutus ja triggeri ovat vielä todentamatta. Katso recovery/health-monitor.gs.
+
+## Tietosuoja ja kattavuus
+
+Uudet kokotekstiotteet sekä tiedostokohtaiset diagnostiikat ovat salattuja. Julkisessa syötteessä säilyvät aikaisemmin hyväksytyt selväkieliset otteet ja vanhan hakemiston julkisen linkkijaon tunnisteita. Riskiseula ei korvaa kattavaa tietosuojatarkastusta. Ei julkista uusiin dokumentteihin kohdistuvaa HTML-kokoteksti-indeksointia, eikä Bing ole kysymyskohtaisen tiedonsiirron edellytys. Kaikki tiedostomuodot/versiot eivät ole todennetusti kattavia; virallista tuotantohyväksyntää ei vielä ole.
+
+Katso [Finalis-raportti](../FINALIS-STATUS.md) ja [GitHub Actions](https://github.com/toiminnanjohtaja-hub/TUO-Knowledge-Hub/actions).
