@@ -11,6 +11,11 @@ class Extraction(unittest.TestCase):
         self.assertEqual(extract_data('Kuvitteellinen määräys: neljä henkilöä'.encode(),'text/plain')[1],['Kuvitteellinen määräys: neljä henkilöä'])
     def test_csv(self):
         self.assertIn('Laji | Summa',extract_data(b'Laji,Summa\nKoe,123','text/csv')[1][0])
+    def test_finnish_csv_and_utf16(self):
+        _,pages=extract_data('Laji;Summa\nKoe;123'.encode('utf-16'),'text/csv')
+        self.assertIn('Laji | Summa',pages[0])
+        self.assertIn('Koe | 123',pages[0])
+        self.assertEqual(extract_data('Kuvitteellinen teksti'.encode('utf-16'),'text/plain')[1],['Kuvitteellinen teksti'])
     def test_docx(self):
         d=self.archive({'word/document.xml':'<document><p><r><t>Rivien sisältö</t></r><r><t> jatkuu</t></r></p></document>'})
         self.assertEqual(extract_data(d,DOCX)[1],['Rivien sisältö jatkuu'])
