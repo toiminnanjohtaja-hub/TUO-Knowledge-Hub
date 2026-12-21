@@ -20,3 +20,9 @@ Microsoft's documented Basic license does not include automatic shared tenant da
 
 ## Recovery
 Existing 0.7.2 is unchanged. For regressions, revert the OMEGA merge; observe the next successful Actions deployment and verify health fresh and source query. Keep existing secure credentials untouched. Full production: NO-GO until coverage, live synchronization and SharePoint requirements pass.
+
+## Live verification after merge
+- [Merge commit fd1a500](https://github.com/toiminnanjohtaja-hub/TUO-Knowledge-Hub/commit/fd1a500929da31dfde013e4abb4cdd293d52c4e9). [Production run 50872772660](https://github.com/toiminnanjohtaja-hub/TUO-Knowledge-Hub/actions/runs/50872772660) started; independent main-branch sync regression and synthetic acceptance succeeded.
+- Local Chrome: Apps Script execution history showed ten completed time-driven checks on 21 December, every two hours from 02:18 through 20:18 Finnish time. The updated script was saved in the actual existing project and ran successfully manually at 20:48. No new authorization scope. Seven deterministic health decision tests passed (healthy, expected permission exclusion, throttled, stale, coverage loss, reduced inventory and blocked). Alert delivery and the first scheduled run of the updated logic remain to be verified.
+- Local Chrome: Copilot agent management showed exactly four custom agents (Knowledge Test, HR, IT, Legal). No other custom agents found. Existing agent configuration was not changed.
+- Recovery template and native attachment guard updated to 0.7.2. No extension reload required for these server-side and recovery changes.
