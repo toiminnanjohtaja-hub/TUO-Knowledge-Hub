@@ -127,6 +127,14 @@ def next_outcome(f,status,now):
     else:wait=30*86400
     return dict(v=f.get('version',''),status=status,next=now+wait)
 
+def media_plan(approved,docs_due,images_due,budget):
+    # Reserve capacity for images without wasting unused slots on either pool.
+    remaining_slots=max(0,budget-len(approved))
+    image_reserve=min(10,len(images_due),remaining_slots)
+    doc_slots=min(len(docs_due),remaining_slots-image_reserve)
+    image_slots=min(len(images_due),remaining_slots-doc_slots)
+    return approved+docs_due[:doc_slots]+images_due[:image_slots]
+
 def fold(s):
     return ''.join(x for x in unicodedata.normalize('NFKD',s.casefold()) if not unicodedata.combining(x))
 
@@ -327,12 +335,7 @@ def main():
     candidates=sorted((g for g in rest if due(g)),key=priority)
     docs_due=[g for g in candidates if g[0]['mimeType'] not in IMAGES]
     images_due=[g for g in candidates if g[0]['mimeType'] in IMAGES]
-    # Reserve capacity for images without wasting unused slots on either pool.
-    remaining_slots=max(0,MAX_MEDIA_REQUESTS-len(approved))
-    image_reserve=min(10,len(images_due),remaining_slots)
-    doc_slots=min(len(docs_due),remaining_slots-image_reserve)
-    image_slots=min(len(images_due),remaining_slots-doc_slots)
-    ordered=approved+docs_due[:doc_slots]+images_due[:image_slots]
+    ordered=media_plan(approved,docs_due,images_due,MAX_MEDIA_REQUESTS)
     print('TEST RESULT groups',len(ordered),'approved',len(approved),'pending eligible',len(candidates))
     counts['deferred']=sum(map(len,approved+candidates))-sum(map(len,ordered))
     counts['cached-or-not-due']=sum(map(len,groups))-sum(map(len,approved+candidates))
