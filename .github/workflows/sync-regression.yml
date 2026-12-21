@@ -7,6 +7,8 @@ on:
       - 'checks/test_sync.py'
       - 'review/extractor.py'
       - 'checks/test_finalis.py'
+      - 'checks/health-monitor-test.mjs'
+      - 'recovery/health-monitor.gs'
       - '.github/workflows/sync-regression.yml'
       - '.github/workflows/test-pages.yml'
   workflow_dispatch:
@@ -29,3 +31,4 @@ jobs:
           fi
       - run: /usr/bin/python3 -m unittest discover -s checks -p test_finalis.py -v
       - run: node extension/finalis-test.mjs
+      - run: node checks/health-monitor-test.mjs
