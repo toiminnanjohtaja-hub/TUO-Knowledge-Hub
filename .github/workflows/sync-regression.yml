@@ -1,10 +1,12 @@
 name: Offline Drive sync regression
 on:
   push:
-    branches: [main]
+    branches: [main, 'omega/**']
     paths:
       - 'review/search.py'
       - 'checks/test_sync.py'
+      - 'review/extractor.py'
+      - 'checks/test_finalis.py'
       - '.github/workflows/sync-regression.yml'
   workflow_dispatch:
 permissions:
