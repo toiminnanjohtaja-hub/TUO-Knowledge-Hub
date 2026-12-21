@@ -17,22 +17,18 @@ async function unseal(d,id,keys,field='words'){
 const readWords=(d,id,keys)=>unseal(d,id,keys);
 const endpoint='https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/bank.json';
 function rank(documents,question){
- const words=s=>s.toLowerCase().normalize('NFC').match(/[a-zåäö0-9]+/g)||[];
- const terms=[...new Set(words(question).filter(w=>w.length>=4&&!['mikä','mitä','miten','mitkä','milloin','miksi','kuinka','kerro','ovat','sekä','mukaan','tuon','anna','lähde','lähteet','sivu'].includes(w)))];
- const ids=terms.filter(t=>/[a-zåäö]/.test(t)&&/[0-9]/.test(t));
+ const groups=queryTerms(question);
+ const ids=groups.map(g=>g[0]).filter(t=>/[a-zåäö]/.test(t)&&/[0-9]/.test(t));
  const hits=[];
  for(const d of documents){
-  const title=words(d.title);
+  const title=new Set(tokenise(d.title));
   for(const p of d.passages){
-   const body=words(p.text);
-   if(ids.length&&!ids.some(id=>title.includes(id)||body.includes(id)))continue;
-   let score=0,matched=0;
-   for(const t of terms){
-    const same=w=>w===t||(!/\d/.test(t)&&t.length>=6&&w.startsWith(t.slice(0,Math.max(7,t.length-5))));
-    if(body.some(same)){score+=body.includes(t)?6:4;matched++}
-    if(title.some(same))score+=3;
-   }
-   if(score)hits.push({d,p,score:score+matched*2});
+   const body=new Set(tokenise(p.text));
+   if(ids.length&&!ids.some(id=>title.has(id)||body.has(id)))continue;
+   const bodyScore=lexicalScore(groups,body);
+   const titleScore=lexicalScore(groups,title);
+   const score=bodyScore*2+Math.min(4,titleScore*0.2);
+   if(score>0)hits.push({d,p,score});
   }
  }
  hits.sort((a,b)=>b.score-a.score);
@@ -47,17 +43,25 @@ function rank(documents,question){
 const vocabulary='talousarvio tilinpäätös talousohjesääntö toimintasuunnitelma toimintakertomus strategia hallintosääntö johtosääntö vaaliohjesääntö ohjesääntö säännöt sääntömuutos edustajistovaalit jäsenmaksu jäsenyys jäsenpalvelut opiskelijakortti opiskelijakunta edunvalvonta koulutuspolitiikka sosiaalipolitiikka kansainvälisyys kansainvälistyminen esteettömyys saavutettavuus yhdenvertaisuus tasa-arvo kestävyys ympäristövastuu vastuullisuus viestintä tapahtumat tapahtumasektori tutorointi tuutorointi vertaistutorointi perehdytys tietosuoja tietoturva tietojärjestelmä käyttöoikeudet verkkosivut arkistointi asiakirjahallinto henkilöstö henkilöstöpolitiikka työsuhde työaika työhyvinvointi työsuojelu työehtosopimus vuosiloma palkkaus rekrytointi koulutus opiskelijaliikunta opiskelijaterveydenhuolto opiskeluhyvinvointi opintotuki opintoraha asuminen asumistuki joukkoliikenne opiskelijaruokailu kampus opiskelijaedustaja hallitus edustajisto puheenjohtaja toiminnanjohtaja kokouskutsu päätösvaltaisuus äänestys vaalikelpoisuus keskusvaalilautakunta pöytäkirja esityslista järjestäytymiskokous kevätkokous syyskokous taloushallinto tilintarkastus vastuuvapaus hankinnat matkakorvaus palkkio avustukset yhteistyösopimus kumppanuus alumnitoiminta varainhankinta jäsenhankinta opiskelijakulttuuri'.split(' ');
 
 const tokenise=s=>String(s).normalize('NFC').toLowerCase().match(/[a-zåäö0-9]+/g)||[];
-const stop=new Set('mitä mikä mitkä miten missä mistä milloin miksi kuinka kerro anna löydä tietoa tietoja liittyy koskee mukaan sivu sivut linkki linkit lähde lähteet alkuperäislinkki alkuperäislinkit tuon tuo ovat tämä nämä että jolla niiden avulla sekä myös voiko vuoden vuosien vastaa lyhyesti'.split(' '));
+const stop=new Set('mitä mikä mitkä miten missä mistä milloin miksi kuinka kerro anna löydä tietoa tietoja liittyy koskee mukaan sivu sivut linkki linkit lähde lähteet alkuperäislinkki alkuperäislinkit tuon tuo ovat tämä nämä että jolla niiden avulla sekä myös voiko vuoden vuosien vastaa lyhyesti sanotaan todetaan kerrotaan mainitaan määrätään linjataan julkinen julkisessa asiakirja asiakirjan asiakirjasta alkuperäinen alkuperäisen toimitettu tiedosto'.split(' '));
 const synonymGroups=['tutorointi tuutorointi tutor tuutori','tietosuoja henkilötiedot tietosuojakäytäntö','tietoturva kyberturvallisuus tietoturvallisuus','jäsenmaksu jäsenyyden jäsenhinta','työhyvinvointi työssäjaksaminen jaksaminen','talousarvio budjetti','tilinpäätös tilikausi','esteettömyys saavutettavuus','yhdenvertaisuus tasa-arvo','opiskelijakortti jäsenkortti','säännöt sääntömuutos sääntö','pöytäkirja kokousmuistio','edustajistovaalit vaalit','perehdytys perehdyttäminen'].map(x=>x.split(' '));
 function sameTerm(a,b){
  if(a===b)return true;
  if(/\d/.test(a+b)||Math.min(a.length,b.length)<5)return false;
  const n=Math.max(5,Math.min(a.length,b.length)-3);
- return a.slice(0,n)===b.slice(0,n);
+ if(a.slice(0,n)===b.slice(0,n))return true;
+ // Common Finnish consonant gradation in long words; otherwise retain strict prefix.
+ return Math.min(a.length,b.length)>=10&&a.slice(0,n).replace(/d/g,'t')===b.slice(0,n).replace(/d/g,'t');
 }
 function queryTerms(q){
  const base=[...new Set(tokenise(q).filter(w=>w.length>=4&&!stop.has(w)))].slice(0,20);
- return base.map(w=>[w,...new Set(synonymGroups.filter(g=>g.some(x=>sameTerm(x,w))).flat())]);
+ const subordinate=q.match(/\b(?:sanotaan|todetaan|linjataan|määrätään|kerrotaan|mainitaan)\s+([^?!.]+)/i);
+ const focus=new Set(tokenise(subordinate?.[1]||'').filter(w=>w.length>=4&&!stop.has(w)));
+ return base.map(w=>{
+  const g=[w,...new Set(synonymGroups.filter(g=>g.some(x=>sameTerm(x,w))).flat())];
+  g.weight=/^\d{4}$/.test(w)?0.35:focus.size?(focus.has(w)?2:0.65):1;
+  return g;
+ });
 }
 function lexicalScore(groups,tokens){
  let score=0,matched=0;
@@ -66,7 +70,7 @@ function lexicalScore(groups,tokens){
   if(tokens.has(g[0]))s=7;
   else if(g.some(w=>tokens.has(w)))s=5;
   else if([...tokens].some(t=>g.some(w=>sameTerm(t,w))))s=3;
-  if(s){matched++;score+=s}
+  if(s){const weight=g.weight??1;matched+=weight;score+=s*weight}
  }
  return score+matched*matched;
 }
@@ -79,7 +83,7 @@ function selectPassages(payload,groups,record){
   for(const text of chunks){
    if(typeof text!=='string'||text.length>1600||risky.test(text)||/[\x00-\x1f]/.test(text))continue;
    const body=lexicalScore(groups,new Set(tokenise(text)));
-   if(body)hits.push({text,page,score:body+Math.min(10,lexicalScore(groups,new Set(tokenise(payload.title))))});
+   if(body)hits.push({text,page,score:body+Math.min(4,lexicalScore(groups,new Set(tokenise(payload.title)))*0.2)});
   }
  }
  return hits.sort((a,b)=>b.score-a.score).slice(0,2).map(h=>({...h,title:payload.title,modified:payload.modified,record}));
@@ -124,7 +128,7 @@ async function lookup(q,stamp,excluded){
  for(const hit of hits.filter(h=>h.d.content).slice(0,16)){
   try{
    const payload=await unseal(hit.d,hit.key,keys,'content');
-   quotes.push(...selectPassages(payload,groups,hit).map(x=>({...x,score:x.score+hit.score/2})));
+   quotes.push(...selectPassages(payload,groups,hit).map(x=>({...x,score:x.score+Math.min(4,hit.score/8)})));
   }catch{continue}
  }
  quotes.sort((a,b)=>b.score-a.score);
