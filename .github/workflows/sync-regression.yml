@@ -8,6 +8,7 @@ on:
       - 'review/extractor.py'
       - 'checks/test_finalis.py'
       - '.github/workflows/sync-regression.yml'
+      - '.github/workflows/test-pages.yml'
   workflow_dispatch:
 permissions:
   contents: read
