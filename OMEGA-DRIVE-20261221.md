@@ -1,0 +1,22 @@
+# OMEGA – Drive reliability, 21 December 2026
+
+Keeping the existing 0.7.2 Chrome extension and four existing agents unchanged.
+
+## Changes
+- Distinguish documented transient throttling from permission/not-found failures; defer persistent denial by seven days (new version is immediately eligible). A hard quota shuts the run down; never request higher limits, rotate credentials or evade traffic blocks.
+- Fill unused media slots across documents and images; preserve the 48-download, 800-request, 512 MiB limits and normal runner.
+- One timestamp for bank, topics and health. Deferred counts now exclude already-cached/not-due groups; report eligible inventory, pending content and coverage percentage.
+- Recover larger recent encrypted caches within the existing validated payload size; no new persistent data store.
+- Support UTF-16 BOM text and Finnish semicolon/tab CSV; extend PDF OCR to 24 pages subject to the 90-second deadline, reporting partial coverage.
+- Keep existing screening, encryption, exact-version revalidation, access gates and fixed local extension. Do not copy SharePoint HR data into this repo.
+
+## Test evidence
+[Isolated GitHub Actions run 50872463791](https://github.com/toiminnanjohtaja-hub/TUO-Knowledge-Hub/actions/runs/50872463791): SUCCESS. 16 sync tests, 12 extraction tests (actual raster-only PDF OCR), 100 synthetic question-specific passage selections and encrypted end-to-end search/privacy/revision/deletion checks passed. The synthetic tests are not real Copilot acceptance.
+
+Before deployment, live health (2026-12-21 09:55:35 UTC) reported 1,668 inventory, 695 indexed, 303 content documents, 49 reviewed excerpts, 7 reviewed sources. A current successful cloud sync and a new browser query are needed to verify the production change. Never report whole-bank coverage until measured. Some files remain partial, unsupported, denied or deferred.
+
+## SharePoint
+Microsoft's documented Basic license does not include automatic shared tenant data grounding; metered billing requires administrator setup. Current native cloud attachment works for a selected allowed document, and the synthetic pilot proved content transfer. Do not broaden the extension to copy protected data or bypass Microsoft labels/DLP. No automated whole-bank SharePoint access was established. See https://learn.microsoft.com/en-us/copilot/manage-agents-copilot-chat and https://learn.microsoft.com/copilot/edpfaq.
+
+## Recovery
+Existing 0.7.2 is unchanged. For regressions, revert the OMEGA merge; observe the next successful Actions deployment and verify health fresh and source query. Keep existing secure credentials untouched. Full production: NO-GO until coverage, live synchronization and SharePoint requirements pass.
