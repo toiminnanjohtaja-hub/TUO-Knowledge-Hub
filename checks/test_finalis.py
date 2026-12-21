@@ -11,6 +11,11 @@ class Extraction(unittest.TestCase):
         self.assertEqual(extract_data('Kuvitteellinen määräys: neljä henkilöä'.encode(),'text/plain')[1],['Kuvitteellinen määräys: neljä henkilöä'])
     def test_csv(self):
         self.assertIn('Laji | Summa',extract_data(b'Laji,Summa\nKoe,123','text/csv')[1][0])
+    def test_finnish_csv_and_utf16(self):
+        _,pages=extract_data('Laji;Summa\nKoe;123'.encode('utf-16'),'text/csv')
+        self.assertIn('Laji | Summa',pages[0])
+        self.assertIn('Koe | 123',pages[0])
+        self.assertEqual(extract_data('Kuvitteellinen teksti'.encode('utf-16'),'text/plain')[1],['Kuvitteellinen teksti'])
     def test_docx(self):
         d=self.archive({'word/document.xml':'<document><p><r><t>Rivien sisältö</t></r><r><t> jatkuu</t></r></p></document>'})
         self.assertEqual(extract_data(d,DOCX)[1],['Rivien sisältö jatkuu'])
@@ -70,3 +75,27 @@ class Extraction(unittest.TestCase):
         self.assertEqual(status,'ocr-readable')
         self.assertIn('OCR',pages[0])
         self.assertIn('2027',pages[0])
+        # Embed raster pixels in a PDF with no text layer (a real scan fixture).
+        import zlib
+        magic,dimensions,maxval,pixels=run(['pdftoppm','-singlefile','-scale-to','1600','-gray','-'],data).split(b'\n',3)
+        self.assertEqual((magic,maxval),(b'P5',b'255'))
+        width,height=map(int,dimensions.split())
+        self.assertEqual(len(pixels),width*height)
+        compressed=zlib.compress(pixels)
+        image_header=f'<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length {len(compressed)} >>'.encode()
+        drawing=b'q 612 0 0 792 0 0 cm /Im0 Do Q'
+        objects=[b'<< /Type /Catalog /Pages 2 0 R >>',b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>',
+            image_header+b'\nstream\n'+compressed+b'\nendstream',
+            b'<< /Length '+str(len(drawing)).encode()+b' >>\nstream\n'+drawing+b'\nendstream']
+        scan=b'%PDF-1.4\n';offsets=[]
+        for i,obj in enumerate(objects,1):
+            offsets.append(len(scan));scan+=str(i).encode()+b' 0 obj\n'+obj+b'\nendobj\n'
+        xref=len(scan);scan+=b'xref\n0 6\n0000000000 65535 f \n'
+        scan+=b''.join(('%010d 00000 n \n'%x).encode() for x in offsets)
+        scan+=b'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+str(xref).encode()+b'\n%%EOF\n'
+        self.assertFalse(norm(run(['pdftotext','-layout','-','-'],scan).decode()))
+        scan_status,scan_pages=extract_data(scan,PDF)
+        self.assertEqual(scan_status,'ocr-readable')
+        self.assertIn('OCR',scan_pages[0])
+        self.assertIn('2027',scan_pages[0])

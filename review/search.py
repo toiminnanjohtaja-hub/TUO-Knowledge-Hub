@@ -71,6 +71,10 @@ def get(f,query,media=False,export=False,media_budget=MAX_MEDIA_REQUESTS):
                     # Stop all further network calls in this run. Recheck next scheduled run.
                     with lock:blocked=True
                     raise
+                if reason in ('dailyLimitExceeded','dailyLimitExceededUnreg','quotaExceeded','storageQuotaExceeded'):
+                    # Do not keep probing a hard quota. No quota increase or billing.
+                    with lock:blocked=True
+                    raise
                 retryable=reason in ('rateLimitExceeded','userRateLimitExceeded')
             if not retryable or attempt==2:raise
             value=e.headers.get('Retry-After','')
@@ -117,9 +121,19 @@ def outcome_due(f,previous,now):
 
 def next_outcome(f,status,now):
     if status in ('empty','screened-no-full-text','restricted-or-large','parser-failed','review','mismatch','verification-failed','partial'):wait=7*86400
-    elif status.startswith(('http-403','http-429','http-5')) or status in ('network','timeout','request-budget','transfer-budget','drive-circuit-open','time-budget'):wait=5*3600
+    elif status.startswith(('http-403-dailyLimit','http-403-quotaExceeded','http-403-storageQuotaExceeded')):wait=24*3600
+    elif status.startswith(('http-403-rateLimitExceeded','http-403-userRateLimitExceeded','http-403-html','http-429','http-5')) or status in ('network','timeout','request-budget','transfer-budget','drive-circuit-open','time-budget'):wait=5*3600
+    elif status.startswith(('http-403','http-404','http-401')):wait=7*86400
     else:wait=30*86400
     return dict(v=f.get('version',''),status=status,next=now+wait)
+
+def media_plan(approved,docs_due,images_due,budget):
+    # Reserve capacity for images without wasting unused slots on either pool.
+    remaining_slots=max(0,budget-len(approved))
+    image_reserve=min(10,len(images_due),remaining_slots)
+    doc_slots=min(len(docs_due),remaining_slots-image_reserve)
+    image_slots=min(len(images_due),remaining_slots-doc_slots)
+    return approved+docs_due[:doc_slots]+images_due[:image_slots]
 
 def fold(s):
     return ''.join(x for x in unicodedata.normalize('NFKD',s.casefold()) if not unicodedata.combining(x))
@@ -321,9 +335,10 @@ def main():
     candidates=sorted((g for g in rest if due(g)),key=priority)
     docs_due=[g for g in candidates if g[0]['mimeType'] not in IMAGES]
     images_due=[g for g in candidates if g[0]['mimeType'] in IMAGES]
-    ordered=approved+docs_due[:36]+images_due[:10]
+    ordered=media_plan(approved,docs_due,images_due,MAX_MEDIA_REQUESTS)
     print('TEST RESULT groups',len(ordered),'approved',len(approved),'pending eligible',len(candidates))
-    counts['deferred']=sum(map(len,groups))-sum(map(len,ordered))
+    counts['deferred']=sum(map(len,approved+candidates))-sum(map(len,ordered))
+    counts['cached-or-not-due']=sum(map(len,groups))-sum(map(len,approved+candidates))
     counts['restricted-or-resource-key']=sum(1 for f in files.values() if f['mimeType'] in SUPPORTED and (f.get('resourceKey') or not f.get('capabilities',{}).get('canDownload')))
     # A single media worker prevents request bursts and ensures a traffic-block
     # response immediately stops all remaining downloads.
@@ -347,11 +362,16 @@ def main():
         raise ValueError('no approved verified source remains')
     print('TEST RESULT word indexes',sum(bool(v.get('words')) for v in topics.values()))
     print('TEST RESULT encrypted content documents',sum(bool(v.get('content')) for v in sealed.values()))
-    health=dict(checked=int(time.time()),inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=MAX_REQUESTS-limit,metadata_requests=metadata_calls,media_requests=media_calls,media_budget=MAX_MEDIA_REQUESTS,download_bytes=MAX_BYTES-remaining_bytes,blocked=blocked,encrypted_pages_known=sum(v.get('page_count',0) for v in sealed.values()),encrypted_chunks_known=sum(v.get('chunk_count',0) for v in sealed.values()),diagnostic_counts=dict(Counter(v['status'] for v in diagnostics.values())),reviewed_sources=len(docs),reviewed_passages=sum(len(d['passages']) for d in docs))
+    # One publication identity for the bank, topics and health, even if serialization is slow.
+    global publication_checked
+    publication_checked=int(time.time())
+    health=dict(checked=publication_checked,inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=MAX_REQUESTS-limit,metadata_requests=metadata_calls,media_requests=media_calls,media_budget=MAX_MEDIA_REQUESTS,download_bytes=MAX_BYTES-remaining_bytes,blocked=blocked,encrypted_pages_known=sum(v.get('page_count',0) for v in sealed.values()),encrypted_chunks_known=sum(v.get('chunk_count',0) for v in sealed.values()),diagnostic_counts=dict(Counter(v['status'] for v in diagnostics.values())),reviewed_sources=len({d['source'] for d in docs}),reviewed_passages=sum(len(d['passages']) for d in {d['source']:d for d in docs}.values()),
+        pending_content=sum(1 for g in groups for f in g if not sealed.get(opaque(f['id']),{}).get('content')),
+        eligible_inventory=sum(map(len,groups)),content_coverage_pct=round(100*sum(bool(v.get('content')) for v in sealed.values())/len(files),2))
     with open(os.path.join(outdir,'health.json'),'w') as stream:json.dump(health,stream,separators=(',',':'))
     print('TEST RESULT topic documents',len(topics),'pages',sum(len(v['hits']) for v in topics.values()))
     with open(os.path.join(outdir,'topics.json'),'w') as stream:
-        json.dump(dict(terms=terms,records=topics,sealedRecords=sealed,outcomes=outcomes,diagnostics=seal.payload(list(diagnostics.values()),'tuo-diagnostics-v1'),checked=int(time.time())),stream,separators=(',',':'))
+        json.dump(dict(terms=terms,records=topics,sealedRecords=sealed,outcomes=outcomes,diagnostics=seal.payload(list(diagnostics.values()),'tuo-diagnostics-v1'),checked=publication_checked),stream,separators=(',',':'))
     print('TEST RESULT inventory',len(files),'distinct document groups',len(groups),'status',dict(counts))
     print('TEST RESULT reviewed sources',len(docs),'passages',sum(len(d['passages']) for d in docs))
     if 'TUO_SHARD' in os.environ and any(k.startswith('http-403') for k in counts):raise SystemExit('Drive download audit failed')
@@ -382,4 +402,4 @@ except Exception as error:
     print('::error::Sync stopped safely: '+severity+'. Requests: '+str(metadata_calls)+' metadata, '+str(media_calls)+' media. Keeping last successful deployment; client freshness checks remain active.')
     raise SystemExit(1)
 with open(os.path.join(outdir,'bank.json'),'w',encoding='utf-8') as out:
-    json.dump(dict(checked=int(time.time()),documents=docs),out,ensure_ascii=False)
+    json.dump(dict(checked=publication_checked,documents=docs),out,ensure_ascii=False)

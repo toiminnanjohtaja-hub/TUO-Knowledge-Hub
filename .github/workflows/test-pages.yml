@@ -48,7 +48,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
-          ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=github-pages&per_page=5" --jq '.artifacts[] | select(.expired==false and .size_in_bytes<20000000) | .id' || true)
+          ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=github-pages&per_page=5" --jq '.artifacts[] | select(.expired==false and .size_in_bytes<96000000) | .id' || true)
           for id in $ids; do
             case "$id" in *[!0-9]*) continue;; esac
             zip="$RUNNER_TEMP/recover-$id.zip"
@@ -219,8 +219,10 @@ jobs:
           if abs(time.time()-health['checked'])>3600 or health['inventory']<=0 or health['indexed']<=0:
               raise SystemExit('Published sync health is absent or stale')
           print('Verified actual sync state, indexed=',health['indexed'],'encrypted content=',health['content'],'metadata requests=',health.get('metadata_requests'),'media requests=',health.get('media_requests'))
-          if health.get('blocked') or any(k.startswith(('http-403','http-429','http-5')) or k=='drive-circuit-open' for k in health['counts']):
+          if health.get('blocked') or any(k.startswith(('http-403-html','http-403-rateLimitExceeded','http-403-userRateLimitExceeded','http-429','http-5')) or k=='drive-circuit-open' for k in health['counts']):
               raise SystemExit('Drive download failures require investigation; healthy records were retained')
+          held=sum(v for k,v in health['counts'].items() if k.startswith(('http-403','http-404','http-401')))
+          if held: print('Permission or unavailable file exclusions (not retried immediately):',held)
           if os.environ.get("GITHUB_EVENT_NAME") == "schedule": raise SystemExit(0)
           data = json.dumps({'host':'toiminnanjohtaja-hub.github.io','key':key,'keyLocation':proof,'urlList':urls}).encode('utf-8')
           for i in range(4):

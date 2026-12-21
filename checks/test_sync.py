@@ -5,7 +5,7 @@ from threading import Lock
 from unittest.mock import patch
 SOURCE=Path('review/search.py').read_text(encoding='utf-8')
 TREE=ast.parse(SOURCE)
-NAMES={'RequestBudgetExhausted','RetryExhausted','DriveBlocked','TransferBudgetExhausted','NoRedirect','get','children','walk','eligible_cached','refresh_verified','next_outcome','outcome_due'}
+NAMES={'RequestBudgetExhausted','RetryExhausted','DriveBlocked','TransferBudgetExhausted','NoRedirect','get','children','walk','eligible_cached','refresh_verified','next_outcome','outcome_due','media_plan'}
 CODE=compile(ast.Module(body=[node for node in TREE.body if isinstance(node,(ast.FunctionDef,ast.ClassDef)) and node.name in NAMES],type_ignores=[]),'review/search.py','exec')
 class Sync(unittest.TestCase):
     def setUp(self):
@@ -84,6 +84,32 @@ class Sync(unittest.TestCase):
             self.assertEqual(self.ns['get'](dict(id='fixture'),{}),{'files':[]})
         self.assertEqual(o.n,2)
         self.assertEqual(self.ns['metadata_calls'],2)
+    def test_media_plan_has_no_wasted_capacity(self):
+        plan=self.ns['media_plan']
+        a=['approved'];d=['d'+str(i) for i in range(60)];im=['i'+str(i) for i in range(60)]
+        self.assertEqual(len(plan(a,d,[],48)),48)
+        self.assertEqual(len(plan(a,[],im,48)),48)
+        mixed=plan(a,d,im,48)
+        self.assertEqual(len(mixed),48)
+        self.assertEqual(sum(x.startswith('i') for x in mixed),10)
+        self.assertEqual(mixed[0],'approved')
+        self.assertEqual(plan(a,d,im,1),a)
+    def test_permanent_permission_backoff(self):
+        f=dict(version='7')
+        next_outcome=self.ns['next_outcome']
+        self.assertEqual(next_outcome(f,'http-403-insufficientFilePermissions',1000)['next'],1000+7*86400)
+        self.assertEqual(next_outcome(f,'http-403-userRateLimitExceeded',1000)['next'],1000+5*3600)
+        self.assertEqual(next_outcome(f,'http-403-dailyLimitExceeded',1000)['next'],1000+86400)
+        self.assertEqual(next_outcome(f,'http-429-',1000)['next'],1000+5*3600)
+    def test_hard_quota_stops_run(self):
+        error=urllib.error.HTTPError('https://www.googleapis.com/',403,'forbidden',{},io.BytesIO(b'{"error":{"errors":[{"reason":"dailyLimitExceeded"}]}}'))
+        class Opener:
+            def open(self,*args,**kwargs):raise error
+        with patch('urllib.request.build_opener',return_value=Opener()) as opener,patch('time.sleep'):
+            with self.assertRaises(urllib.error.HTTPError):self.ns['get'](dict(id='fixture'),dict(alt='media'),True)
+            self.assertTrue(self.ns['blocked'])
+            with self.assertRaises(self.ns['DriveBlocked']):self.ns['get'](dict(id='fixture'),{})
+            self.assertEqual(opener.call_count,1)
     def test_request_budget(self):
         self.ns['limit']=0
         with patch('urllib.request.build_opener') as opener:

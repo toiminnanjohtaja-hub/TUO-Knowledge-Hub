@@ -1,5 +1,5 @@
 """Bounded document extraction. Never log document text or file names."""
-import io, re, csv, zipfile, subprocess, unicodedata, xml.etree.ElementTree as ET
+import io, re, csv, zipfile, subprocess, unicodedata, time, xml.etree.ElementTree as ET
 PDF='application/pdf'
 DOCX='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 XLSX='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -54,21 +54,30 @@ def extract_data(data,mime):
         if len(pages)>2000:raise ValueError('page limit')
         missing=[i for i,p in enumerate(pages) if len(norm(p))<12]
         # Bound costly OCR; retain usable pages and report partial coverage.
-        for i in missing[:10]:
+        deadline=time.monotonic()+90
+        for i in missing[:24]:
+            if deadline-time.monotonic()<3:break
             try:
-                img=run(['pdftoppm','-singlefile','-scale-to','2300','-gray','-f',str(i+1),'-l',str(i+1),'-'],data)
-                result=run(['tesseract','stdin','stdout','-l','fin+swe+eng'],img).decode('utf-8','replace')
+                img=run(['pdftoppm','-singlefile','-scale-to','2300','-gray','-f',str(i+1),'-l',str(i+1),'-'],data,timeout=min(20,deadline-time.monotonic()))
+                if deadline-time.monotonic()<1:break
+                result=run(['tesseract','stdin','stdout','-l','fin+swe+eng'],img,timeout=min(35,deadline-time.monotonic())).decode('utf-8','replace')
                 if norm(result):pages[i]=result;ocr=True
             except (subprocess.SubprocessError,ValueError):pass
     elif mime in IMAGES:
         pages=[run(['tesseract','stdin','stdout','-l','fin+swe+eng'],data).decode('utf-8','replace')];ocr=True
     elif mime in (DOCX,XLSX,PPTX):pages=parse_office(data,mime)
     elif mime in TEXT:
-        try:s=data.decode('utf-8-sig')
-        except UnicodeDecodeError:s=data.decode('cp1252')
+        if data.startswith((b'\xff\xfe',b'\xfe\xff')):s=data.decode('utf-16')
+        else:
+            try:s=data.decode('utf-8-sig')
+            except UnicodeDecodeError:s=data.decode('cp1252')
         if '\x00' in s:raise ValueError('binary text')
         if mime!='text/plain':
-            rows=csv.reader(io.StringIO(s),delimiter='\t' if mime=='text/tab-separated-values' else ',')
+            delimiter='\t' if mime=='text/tab-separated-values' else ','
+            if mime=='text/csv':
+                try:delimiter=csv.Sniffer().sniff(s[:8192],delimiters=',;\t').delimiter
+                except csv.Error:pass
+            rows=csv.reader(io.StringIO(s),delimiter=delimiter)
             s='\n'.join(' | '.join(row) for row in rows)
         pages=[s]
     else:raise ValueError('unsupported')
