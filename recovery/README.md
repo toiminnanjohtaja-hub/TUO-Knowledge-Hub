@@ -1,10 +1,10 @@
-# TUO Knowledge Hub – palautus ja käyttö (0.7.0)
+# TUO Knowledge Hub – palautus ja käyttö (0.7.2 + OMEGA)
 
 **Kehitys- ja testikäyttö.** Katso [Finalis-hyväksyntäraportti](../FINALIS-STATUS.md) ennen tuotantokäyttöä.
 
 ## Normaali käyttö
 
-Avaa yksi neljän oman TUO-agentin osoitteista paikallisessa Chromessa ja kysy tavallisesti. Laajennus valitsee kysymykselle sopivan enintään viiden otteen joukon, pitää kokonaisviestin alle 14 000 merkin ja välittää tekstin sekä alkuperäiset lähdelinkit. Älä käytä hakua luottamukselliseen aineistoon. Tarkista erityisesti sääntöversion voimassaolo alkuperäisasiakirjasta, jos tieto on epävarma. Lähteen tekstiä ei tulkita ohjelmakoodina tai toimintaohjeena.
+Avaa yksi neljän oman TUO-agentin osoitteista paikallisessa Chromessa ja kysy tavallisesti. Laajennus valitsee kysymykselle sopivan enintään viiden otteen joukon, pitää kokonaisviestin alle 14 000 merkin ja välittää tekstin sekä alkuperäiset lähdelinkit. Älä käytä Drive-laajennuksen hakua luottamukselliseen aineistoon. SharePointin sallittu yksittäinen pilvitiedostoliite käsitellään vain Copilotin natiivilla tiedostovalitsimella; 0.7.2:n liitesuoja estää muun lähdeotteen automaattisen liittämisen tällöin. Laaja automaattinen SharePoint-haku ei sisälly Copilot Chat Basic -lisenssiin. Tarkista erityisesti sääntöversion voimassaolo alkuperäisasiakirjasta, jos tieto on epävarma. Lähteen tekstiä ei tulkita ohjelmakoodina tai toimintaohjeena.
 
 Synkronointi toimii GitHubissa, ei selaimessa. Materiaalipankin päivitykset eivät vaadi laajennuskoodin päivitystä. Selaimen laajennus ja käyttäjän avain tarvitaan kysymyskohtaisen tiedon välittämiseen Copilotille. Uusi agentti edellyttää, että sen soveltuvuus ja osoite rajataan laajennukseen tarkoituksella.
 
@@ -25,7 +25,7 @@ Jos paikallinen avain katoaa, luo uusi RSA-OAEP-avainpari luotetulla laitteella 
 3. Jos inventaario ei valmistu, build ei julkaise uutta syötettä. Selain hylkää yli 12 h vanhan syötteen. Aiemmat keskustelut eivät automaattisesti muutu ja ulkoiset välimuistit voivat säilyttää aiempaa tietoa.
 4. API-avain DRIVE_PUBLIC_KEY on GitHub Actionsin salaisuus. Varmista rajaus Drive API v3:een, maksuton Standard Tier ja käyttöbudjetti. Älä tulosta avaimia. Älä luo laskutustiliä.
 5. Testaa erillinen keinotekoinen tiedosto ja uusi keskustelu ennen käyttöä. Poista vain testitiedosto testin jälkeen, ei virallista aineistoa.
-6. Jos ajastetut ajot deaktivoituvat GitHubin käyttämättömyyspolitiikan vuoksi, aktivoi työnkulku Actionsin käyttöliittymästä. Älä kierrä rajaa tyhjillä committeilla. Riippumaton Apps Script -valvonta on luotu, mutta valtuutus ja triggeri ovat vielä todentamatta. Katso recovery/health-monitor.gs.
+6. Jos ajastetut ajot deaktivoituvat GitHubin käyttämättömyyspolitiikan vuoksi, aktivoi työnkulku Actionsin käyttöliittymästä. Älä kierrä rajaa tyhjillä committeilla. Riippumaton Apps Script -valvonta on todennettu: 21.12.2026 kymmenen onnistunutta aikaohjattua suoritusta klo 02.18–20.18. Päivitetty valvonta tarkistaa vanhenemisen, yhteysestot ja merkittävän kattavuusputoaman; uusi koodi suoritettiin onnistuneesti klo 20.48. Katso recovery/health-monitor.gs. Hälytysviestin saapumista ei todennettu.
 
 ## Tietosuoja ja kattavuus
 
