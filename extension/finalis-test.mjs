@@ -50,3 +50,14 @@ assert.ok(!JSON.stringify(sealedRecords).includes(privateId));
 const privateResult=await build('sateenkaarikoe');assert.ok(privateResult.includes('OPAL')&&privateResult.includes(privateId)&&privateResult.includes('OCR'));
 delete sealedRecords[opaque];assert.ok(!(await build('sateenkaarikoe')).includes('OPAL'));
 console.log('PASS opaque source identifiers and encrypted OCR passage lifecycle');
+
+const focusedQuery='Mitä kuvitteellisessa poliittisessa ohjelmassa 2024–2027 sanotaan ammattikorkeakoulujen teknologiasta ja opetusmuodoista? Anna alkuperäinen lähde ja sivu.';
+const fixture={title:'Keinotekoinen poliittinen ohjelma 2024–2027',pages:{'11':['Poliittinen ohjelma hyväksyttiin vuonna 2024 ja se on voimassa vuoden 2027 loppuun.'],'2':['Ammattikorkeakoulujen tulee olla ajan tasalla teknologian ja opetusmuotojen käytössä.']}};
+const focusResults=selectPassages(fixture,queryTerms(focusedQuery),{});
+assert.equal(focusResults[0].page,'2');
+assert.ok(focusResults[0].text.includes('teknologian ja opetusmuotojen'));
+const focusId='focusfixture1234',v='1';
+records[focusId]={v,ts:stamp,pdf:true,status:'readable',hits:{'2':[],'11':[]},words:await seal({'11':'poliittinen ohjelma hyväksyttiin vuonna 2024 voimassa 2027 loppuun','2':'ammattikorkeakoulujen tulee olla ajan tasalla teknologian opetusmuotojen käytössä'},focusId+':'+v),content:await seal(fixture,focusId+':'+v+':content')};
+const focusResult=await build(focusedQuery);
+assert.ok(focusResult.includes('PDF-sivu 2')&&focusResult.includes('teknologian ja opetusmuotojen'));
+console.log('PASS relevance: substantive Finnish passage beats title/year boilerplate');
