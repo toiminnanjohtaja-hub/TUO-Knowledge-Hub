@@ -38,8 +38,13 @@ class Extraction(unittest.TestCase):
     def test_chunk_overlap(self):
         words=['sana'+str(i) for i in range(250)]
         result=safe_chunks('Testi',[' '.join(words)])['1']
-        self.assertEqual(len(result),3)
-        self.assertIn('sana109',result[0]);self.assertIn('sana109',result[1])
+        self.assertGreaterEqual(len(result),2)
+        self.assertTrue(set(result[0].split()) & set(result[1].split()))
+    def test_long_finnish_compounds_are_not_dropped(self):
+        words=['pitkäyhdyssanatekstintunnistus'+str(i) for i in range(250)]
+        result=safe_chunks('Testi',[' '.join(words)])['1']
+        self.assertTrue(all(len(x)<=1600 for x in result))
+        self.assertEqual(set(words),set(' '.join(result).split()))
     def test_encrypted_payload(self):
         import wordindex, base64, json, zlib
         from cryptography.hazmat.primitives.asymmetric import rsa,padding

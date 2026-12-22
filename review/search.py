@@ -5,6 +5,7 @@ from threading import Lock
 key=os.environ.pop('DRIVE_PUBLIC_KEY')
 MAX_REQUESTS=800
 MAX_MEDIA_REQUESTS=48
+traffic_events=0
 limit=MAX_REQUESTS
 MAX_BYTES=512*1024*1024
 remaining_bytes=MAX_BYTES
@@ -22,8 +23,9 @@ class RetryExhausted(Exception):
     def __init__(self,status):self.status=status
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args): return None
-def get(f,query,media=False,export=False,media_budget=MAX_MEDIA_REQUESTS):
-    global limit,next_request,cooldown_until,blocked,remaining_bytes,metadata_calls,media_calls
+def get(f,query,media=False,export=False,media_budget=None):
+    global limit,next_request,cooldown_until,blocked,remaining_bytes,metadata_calls,media_calls,traffic_events
+    if media_budget is None:media_budget=MAX_MEDIA_REQUESTS
     assert re.fullmatch('[a-zA-Z0-9_-]+',f['id'])
     downloading=media and (export or query.get('alt')=='media')
     url='https://www.googleapis.com/drive/v3/files'+('/'+f['id']+('/export' if export else '') if media else '')+'?'+urllib.parse.urlencode(query)
@@ -54,6 +56,7 @@ def get(f,query,media=False,export=False,media_budget=MAX_MEDIA_REQUESTS):
         except urllib.error.HTTPError as e:
             last_status='http-'+str(e.code)
             retryable=e.code==429 or e.code>=500
+            if e.code in (403,429):traffic_events+=1
             if e.code==403:
                 raw_error=e.read(16384)
                 try:
@@ -126,6 +129,20 @@ def next_outcome(f,status,now):
     elif status.startswith(('http-403','http-404','http-401')):wait=7*86400
     else:wait=30*86400
     return dict(v=f.get('version',''),status=status,next=now+wait)
+
+def adaptive_budget(previous,now):
+    # Only a recent successful live publication can authorize a small increase.
+    if not isinstance(previous,dict) or not isinstance(previous.get('checked'),int) or not 0<=now-previous['checked']<=24*3600:return 48
+    old=previous.get('media_budget',48)
+    if type(old) is not int or not 24<=old<=72:return 48
+    if previous.get('blocked') or previous.get('traffic_events',0):return max(24,old-8)
+    if previous.get('media_requests',0)>=old and previous.get('new_content',0)>0:return min(72,old+8)
+    return old
+
+def needs_processing(record,previous,f,now):
+    # Exact current versions have already passed the anonymous inventory gate.
+    # Do not download unchanged complete content just because extraction is old.
+    return outcome_due(f,previous,now) and (not record or not record.get('content') or record.get('status')=='partial')
 
 def media_plan(approved,docs_due,images_due,budget):
     # Reserve capacity for images without wasting unused slots on either pool.
@@ -205,6 +222,7 @@ from topics import classify,terms
 from wordindex import batch
 seal=batch()
 def main():
+    global MAX_MEDIA_REQUESTS
     files=walk()
     groups={}
     counts=Counter()
@@ -212,13 +230,14 @@ def main():
         if f['mimeType'] not in SUPPORTED:
             counts['shortcut-held' if f['mimeType']=='application/vnd.google-apps.shortcut' else 'unsupported-'+f['mimeType'].split('/')[0]]+=1
             continue
-        groups.setdefault((f.get('md5Checksum',f['id']),f['mimeType']),[]).append(f)
+        groups.setdefault((f.get('md5Checksum') or f['id'],f['mimeType']),[]).append(f)
     docs=[]
     topics={}
     sealed={}
     outcomes={}
     now=int(time.time())
     cached_docs={}
+    previous_run={}
     def opaque(id):return hmac.new(key.encode(),('tuo-index-v1:'+id).encode(),hashlib.sha256).hexdigest()
     known={opaque(k):f for k,f in files.items()}
     def merge_cache(old):
@@ -239,8 +258,11 @@ def main():
     try:
         req=urllib.request.Request('https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/topics.json?check='+str(int(time.time())))
         with urllib.request.build_opener(NoRedirect).open(req,timeout=15) as prev:
-            merge_cache(json.loads(prev.read(96000000)))
+            live_cache=json.loads(prev.read(96000000))
+            merge_cache(live_cache)
+            if live_cache.get('terms')==terms:previous_run=live_cache.get('run',{})
     except Exception:print('No usable prior topic index')
+    MAX_MEDIA_REQUESTS=adaptive_budget(previous_run,now)
     # Recent successful artifacts recover a transiently degraded index. Every cached
     # record is filtered by the current complete anonymous inventory and exact version.
     from pathlib import Path
@@ -269,6 +291,7 @@ def main():
     # Only current authorized matching versions get a new validation timestamp.
     topics={k:refresh_verified(v,now) for k,v in topics.items() if opaque(k) not in sealed}
     sealed={k:refresh_verified(v,now) for k,v in sealed.items()}
+    previous_content=sum(bool(v.get('content')) for v in sealed.values())
     diagnostics={k:dict(status=sealed[opaque(k)].get('status','indexed') if opaque(k) in sealed else outcomes.get(opaque(k),{}).get('status','deferred'),title=f.get('name',''),kind=f['mimeType'],version=f.get('version',''),id=k) for k,f in files.items()}
     for k,f in files.items():
         if f['mimeType'] not in SUPPORTED:diagnostics[k]['status']='unsupported-or-shortcut'
@@ -319,7 +342,7 @@ def main():
     approved=[g for g in groups if any(x['id'] in catalog for x in g)]
     rest=[g for g in groups if not any(x['id'] in catalog for x in g)]
     def due(g):
-        return any(outcome_due(f,outcomes.get(opaque(f['id'])),now) and (opaque(f['id']) not in sealed or not sealed[opaque(f['id'])].get('content') or sealed[opaque(f['id'])].get('status')=='partial' or now-sealed[opaque(f['id'])].get('extracted',0)>30*86400) for f in g)
+        return any(needs_processing(sealed.get(opaque(f['id'])),outcomes.get(opaque(f['id'])),f,now) for f in g)
     def priority(g):
         # New or changed eligible files first. Retry previously skipped material
         # fairly, with documents prioritized over pictures.
@@ -365,13 +388,14 @@ def main():
     # One publication identity for the bank, topics and health, even if serialization is slow.
     global publication_checked
     publication_checked=int(time.time())
-    health=dict(checked=publication_checked,inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=MAX_REQUESTS-limit,metadata_requests=metadata_calls,media_requests=media_calls,media_budget=MAX_MEDIA_REQUESTS,download_bytes=MAX_BYTES-remaining_bytes,blocked=blocked,encrypted_pages_known=sum(v.get('page_count',0) for v in sealed.values()),encrypted_chunks_known=sum(v.get('chunk_count',0) for v in sealed.values()),diagnostic_counts=dict(Counter(v['status'] for v in diagnostics.values())),reviewed_sources=len({d['source'] for d in docs}),reviewed_passages=sum(len(d['passages']) for d in {d['source']:d for d in docs}.values()),
+    run=dict(checked=publication_checked,media_budget=MAX_MEDIA_REQUESTS,media_requests=media_calls,blocked=blocked,traffic_events=traffic_events,new_content=sum(bool(v.get('content')) for v in sealed.values())-previous_content)
+    health=dict(checked=publication_checked,inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=MAX_REQUESTS-limit,metadata_requests=metadata_calls,media_requests=media_calls,media_budget=MAX_MEDIA_REQUESTS,traffic_events=traffic_events,new_content=run['new_content'],download_bytes=MAX_BYTES-remaining_bytes,blocked=blocked,encrypted_pages_known=sum(v.get('page_count',0) for v in sealed.values()),encrypted_chunks_known=sum(v.get('chunk_count',0) for v in sealed.values()),diagnostic_counts=dict(Counter(v['status'] for v in diagnostics.values())),reviewed_sources=len({d['source'] for d in docs}),reviewed_passages=sum(len(d['passages']) for d in {d['source']:d for d in docs}.values()),
         pending_content=sum(1 for g in groups for f in g if not sealed.get(opaque(f['id']),{}).get('content')),
         eligible_inventory=sum(map(len,groups)),content_coverage_pct=round(100*sum(bool(v.get('content')) for v in sealed.values())/len(files),2))
     with open(os.path.join(outdir,'health.json'),'w') as stream:json.dump(health,stream,separators=(',',':'))
     print('TEST RESULT topic documents',len(topics),'pages',sum(len(v['hits']) for v in topics.values()))
     with open(os.path.join(outdir,'topics.json'),'w') as stream:
-        json.dump(dict(terms=terms,records=topics,sealedRecords=sealed,outcomes=outcomes,diagnostics=seal.payload(list(diagnostics.values()),'tuo-diagnostics-v1'),checked=publication_checked),stream,separators=(',',':'))
+        json.dump(dict(terms=terms,records=topics,sealedRecords=sealed,outcomes=outcomes,run=run,diagnostics=seal.payload(list(diagnostics.values()),'tuo-diagnostics-v1'),checked=publication_checked),stream,separators=(',',':'))
     print('TEST RESULT inventory',len(files),'distinct document groups',len(groups),'status',dict(counts))
     print('TEST RESULT reviewed sources',len(docs),'passages',sum(len(d['passages']) for d in docs))
     if 'TUO_SHARD' in os.environ and any(k.startswith('http-403') for k in counts):raise SystemExit('Drive download audit failed')
