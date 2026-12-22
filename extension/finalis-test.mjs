@@ -61,3 +61,15 @@ records[focusId]={v,ts:stamp,pdf:true,status:'readable',hits:{'2':[],'11':[]},wo
 const focusResult=await build(focusedQuery);
 assert.ok(focusResult.includes('PDF-sivu 2')&&focusResult.includes('teknologian ja opetusmuotojen'));
 console.log('PASS relevance: substantive Finnish passage beats title/year boilerplate');
+
+const multiId='multiplepassages0001',duplicateId='duplicatepassages0002';
+const multi={title:'Keinotekoinen toimintakertomus',pages:{'1':['Kivikuula meripihka kertoo ensimmäisen arvon.'],'2':['Kivikuula meripihka kertoo toisen arvon.'],'3':['Kivikuula meripihka kertoo kolmannen arvon.']}};
+for(const id of [multiId,duplicateId])records[id]={v:'1',ts:stamp,pdf:true,status:'readable',hits:{'1':[]},words:await seal({'1':'kivikuula meripihka'},id+':1'),content:await seal(multi,id+':1:content')};
+const distinct=await build('Kivikuula meripihka');
+assert.ok(distinct.includes('ensimmäisen arvon')&&distinct.includes('toisen arvon')&&distinct.includes('kolmannen arvon'));
+assert.equal(distinct.split('ensimmäisen arvon').length,2);
+assert.ok(distinct.length<13800);
+console.log('PASS multiple relevant passages per source, duplicate copies suppressed, budget respected');
+const shortFocus=selectPassages(fixture,queryTerms('Mitä poliittinen ohjelma sanoo teknologiasta ja opetusmuodoista?'),{});
+assert.equal(shortFocus[0].page,'2');
+console.log('PASS shorter natural Finnish query');

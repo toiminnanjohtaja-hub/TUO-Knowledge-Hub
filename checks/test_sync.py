@@ -5,11 +5,11 @@ from threading import Lock
 from unittest.mock import patch
 SOURCE=Path('review/search.py').read_text(encoding='utf-8')
 TREE=ast.parse(SOURCE)
-NAMES={'RequestBudgetExhausted','RetryExhausted','DriveBlocked','TransferBudgetExhausted','NoRedirect','get','children','walk','eligible_cached','refresh_verified','next_outcome','outcome_due','media_plan'}
+NAMES={'RequestBudgetExhausted','RetryExhausted','DriveBlocked','TransferBudgetExhausted','NoRedirect','get','children','walk','eligible_cached','refresh_verified','next_outcome','outcome_due','media_plan','adaptive_budget','needs_processing'}
 CODE=compile(ast.Module(body=[node for node in TREE.body if isinstance(node,(ast.FunctionDef,ast.ClassDef)) and node.name in NAMES],type_ignores=[]),'review/search.py','exec')
 class Sync(unittest.TestCase):
     def setUp(self):
-        self.ns=dict(urllib=urllib,re=re,time=time,random=random,json=json,root='root',key='fake-key-only-for-offline-test',limit=20,MAX_MEDIA_REQUESTS=48,remaining_bytes=100000000,lock=Lock(),next_request=0.0,cooldown_until=0.0,blocked=False,metadata_calls=0,media_calls=0)
+        self.ns=dict(urllib=urllib,re=re,time=time,random=random,json=json,root='root',key='fake-key-only-for-offline-test',limit=20,MAX_MEDIA_REQUESTS=48,remaining_bytes=100000000,lock=Lock(),next_request=0.0,cooldown_until=0.0,blocked=False,metadata_calls=0,media_calls=0,traffic_events=0)
         exec(CODE,self.ns)
     def test_multi_parent_pagination(self):
         calls=[]
@@ -110,6 +110,25 @@ class Sync(unittest.TestCase):
             self.assertTrue(self.ns['blocked'])
             with self.assertRaises(self.ns['DriveBlocked']):self.ns['get'](dict(id='fixture'),{})
             self.assertEqual(opener.call_count,1)
+    def test_adaptive_safe_capacity(self):
+        f=self.ns['adaptive_budget']; now=200000
+        healthy=dict(checked=now-100,media_budget=48,media_requests=48,new_content=20,blocked=False,traffic_events=0)
+        self.assertEqual(f({},now),48)
+        self.assertEqual(f(healthy,now),56)
+        self.assertEqual(f(dict(healthy,media_budget=72,media_requests=72),now),72)
+        self.assertEqual(f(dict(healthy,traffic_events=1),now),40)
+        self.assertEqual(f(dict(healthy,blocked=True),now),40)
+        self.assertEqual(f(dict(healthy,checked=now-90000),now),48)
+        self.assertEqual(f(dict(healthy,media_budget=1000),now),48)
+        self.assertEqual(f(dict(healthy,new_content=0),now),48)
+    def test_complete_cache_no_age_churn(self):
+        f=dict(version='7')
+        old=dict(v='7',ts=1000,extracted=1,content=['opaque'],status='readable')
+        needs=self.ns['needs_processing']
+        self.assertFalse(needs(old,None,f,10000000))
+        self.assertTrue(needs(dict(old,status='partial'),None,f,10000000))
+        self.assertTrue(needs(None,None,f,10000000))
+        self.assertFalse(needs(None,dict(v='7',next=10000001),f,10000000))
     def test_request_budget(self):
         self.ns['limit']=0
         with patch('urllib.request.build_opener') as opener:

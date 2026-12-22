@@ -96,8 +96,21 @@ def safe_chunks(title,pages):
         # Prefer word boundaries; keep overlap so clauses spanning chunk boundaries remain usable.
         words=p.split()
         chunks=[]
-        for start in range(0,len(words),110):
-            s=' '.join(words[max(0,start-15):start+125])
-            if s and len(s)<=1600 and not DENY.search(s):chunks.append(s)
+        start=0
+        while start<len(words):
+            # Bound by actual characters, not just word count: Finnish compounds
+            # otherwise made whole 125-word passages silently disappear.
+            end=start; length=0
+            while end<len(words) and end-start<140:
+                size=len(words[end])+(1 if end>start else 0)
+                if length+size>1600:break
+                length+=size;end+=1
+            if end==start:
+                start+=1
+                continue
+            s=' '.join(words[start:end])
+            if s and not DENY.search(s):chunks.append(s)
+            if end==len(words):break
+            start=max(start+1,end-15)
         if chunks:out[str(i)]=chunks
     return out
