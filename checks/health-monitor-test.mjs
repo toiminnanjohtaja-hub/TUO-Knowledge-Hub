@@ -35,3 +35,9 @@ assert.equal(check(),'OK');
 status=503;assert.equal(check(),'Degraded; 1 consecutive checks.');
 assert.throws(check,/terveystilaa/);
 console.log('PASS monitor: healthy, expected denial, blocked, deduplicated alert, recovery, stale, coverage loss, permitted inventory reduction, HTTP failure');
+
+const healthIssue=(s,b)=>{context.stallState=s;context.stallBaseline=b;return vm.runInContext('healthIssue(stallState, Date.now()/1000, stallBaseline)',context);};
+assert.match(healthIssue({...good,pending_content:500,counts:{deferred:500}},{inventory:1668,content:303,progressAt:now-73*3600}),/72 tuntiin/);
+assert.equal(healthIssue({...good,content:304,pending_content:500,counts:{deferred:500}},{inventory:1668,content:303,progressAt:now-73*3600}),'');
+assert.equal(healthIssue({...good,pending_content:500,counts:{deferred:0}},{inventory:1668,content:303,progressAt:now-73*3600}),'');
+console.log('PASS stalled due queue detection and no false alert for increasing coverage or deferred holds');
