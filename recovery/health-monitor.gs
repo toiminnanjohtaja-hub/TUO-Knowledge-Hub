@@ -22,7 +22,7 @@ function checkHealth(){
   if(!issue){
     const now=Date.now()/1000;
     const progressAt=!baseline||!Number.isSafeInteger(baseline.progressAt)||state.content>baseline.content||state.inventory!==baseline.inventory?now:baseline.progressAt;
-    props.setProperty('lastHealthy',JSON.stringify({inventory:state.inventory,content:state.content,progressAt}));
+    props.setProperty('lastHealthy',JSON.stringify({inventory:state.inventory,content:state.content,progressAt:Math.floor(progressAt)}));
     props.deleteProperty('faultCount');props.deleteProperty('alerted');return 'OK';
   }
   const count=Number(props.getProperty('faultCount')||0)+1;
