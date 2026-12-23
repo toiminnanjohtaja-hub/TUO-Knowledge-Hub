@@ -6,6 +6,7 @@ key=os.environ.pop('DRIVE_PUBLIC_KEY')
 MAX_REQUESTS=800
 MAX_MEDIA_REQUESTS=48
 traffic_events=0
+media_interval=2.5
 limit=MAX_REQUESTS
 MAX_BYTES=512*1024*1024
 remaining_bytes=MAX_BYTES
@@ -42,7 +43,7 @@ def get(f,query,media=False,export=False,media_budget=None):
             if downloading:media_calls+=1
             else:metadata_calls+=1
             start=max(time.monotonic(),next_request,cooldown_until)
-            next_request=start+(2.5 if downloading else 0.55)
+            next_request=start+(media_interval if downloading else 0.55)
         time.sleep(max(0,start-time.monotonic()))
         with lock:
             if blocked:raise DriveBlocked()
@@ -56,7 +57,8 @@ def get(f,query,media=False,export=False,media_budget=None):
         except urllib.error.HTTPError as e:
             last_status='http-'+str(e.code)
             retryable=e.code==429 or e.code>=500
-            if e.code in (403,429):traffic_events+=1
+            if e.code==429:
+                with lock:traffic_events+=1
             if e.code==403:
                 raw_error=e.read(16384)
                 try:
@@ -72,13 +74,17 @@ def get(f,query,media=False,export=False,media_budget=None):
                 e.safe_reason=reason
                 if reason.startswith('html') or 'automatedQueries' in reason or 'unusualTraffic' in reason:
                     # Stop all further network calls in this run. Recheck next scheduled run.
-                    with lock:blocked=True
+                    with lock:
+                        blocked=True;traffic_events+=1
                     raise
                 if reason in ('dailyLimitExceeded','dailyLimitExceededUnreg','quotaExceeded','storageQuotaExceeded'):
                     # Do not keep probing a hard quota. No quota increase or billing.
-                    with lock:blocked=True
+                    with lock:
+                        blocked=True;traffic_events+=1
                     raise
-                retryable=reason in ('rateLimitExceeded','userRateLimitExceeded')
+                retryable=reason in ('rateLimitExceeded','userRateLimitExceeded','RATE_LIMIT_EXCEEDED')
+                if retryable:
+                    with lock:traffic_events+=1
             if not retryable or attempt==2:raise
             value=e.headers.get('Retry-After','')
             pause=max(2**(attempt+1)+random.random(),min(120,int(value)) if value.isdigit() else 0)
@@ -125,7 +131,7 @@ def outcome_due(f,previous,now):
 def next_outcome(f,status,now):
     if status in ('empty','screened-no-full-text','restricted-or-large','parser-failed','review','mismatch','verification-failed','partial'):wait=7*86400
     elif status.startswith(('http-403-dailyLimit','http-403-quotaExceeded','http-403-storageQuotaExceeded')):wait=24*3600
-    elif status.startswith(('http-403-rateLimitExceeded','http-403-userRateLimitExceeded','http-403-html','http-429','http-5')) or status in ('network','timeout','request-budget','transfer-budget','drive-circuit-open','time-budget'):wait=5*3600
+    elif status.startswith(('http-403-rateLimitExceeded','http-403-userRateLimitExceeded','http-403-RATE_LIMIT_EXCEEDED','http-403-html','http-429','http-5')) or status in ('network','timeout','request-budget','transfer-budget','drive-circuit-open','time-budget'):wait=5*3600
     elif status.startswith(('http-403','http-404','http-401')):wait=7*86400
     else:wait=30*86400
     return dict(v=f.get('version',''),status=status,next=now+wait)
@@ -138,6 +144,24 @@ def adaptive_budget(previous,now):
     if previous.get('blocked') or previous.get('traffic_events',0):return max(24,old-8)
     if previous.get('media_requests',0)>=old and previous.get('new_content',0)>0:return min(72,old+8)
     return old
+
+def adaptive_pacing(previous,now):
+    # Gradual recovery after genuine rate pressure; ordinary file denials do not
+    # throttle unrelated files. Never attempt to evade an anti-automation block.
+    if not isinstance(previous,dict) or not isinstance(previous.get('checked'),int) or not 0<=now-previous['checked']<=24*3600:return 2.5
+    old=previous.get('media_interval',2.5)
+    if type(old) not in (int,float) or not 2.5<=old<=10:old=2.5
+    if previous.get('blocked') or previous.get('traffic_events',0):return min(10,max(4,old*1.5))
+    if previous.get('new_content',0)>0:return max(2.5,old-0.5)
+    return old
+
+def deny_historical_cache(outcome):
+    status=outcome.get('status','')
+    # A previous definitive denial/screening must not be undone by stale artifacts.
+    if status.startswith(('http-401','http-404')) or status in ('screened-no-full-text','restricted-or-large','restricted','resource-key-held'):return True
+    if status.startswith('http-403'):
+        return not any(x in status for x in ('html','automatedQueries','unusualTraffic','rateLimitExceeded','userRateLimitExceeded','RATE_LIMIT_EXCEEDED','dailyLimit','quotaExceeded','storageQuotaExceeded'))
+    return False
 
 def needs_processing(record,previous,f,now):
     # Exact current versions have already passed the anonymous inventory gate.
@@ -222,7 +246,7 @@ from topics import classify,terms
 from wordindex import batch
 seal=batch()
 def main():
-    global MAX_MEDIA_REQUESTS
+    global MAX_MEDIA_REQUESTS,media_interval
     files=walk()
     groups={}
     counts=Counter()
@@ -240,21 +264,23 @@ def main():
     previous_run={}
     def opaque(id):return hmac.new(key.encode(),('tuo-index-v1:'+id).encode(),hashlib.sha256).hexdigest()
     known={opaque(k):f for k,f in files.items()}
-    def merge_cache(old):
+    blocked_recovery=set()
+    live_outcomes=set()
+    def merge_cache(old,historical=False):
         if old.get('terms')!=terms:return
         def eligible(f,v):
             return eligible_cached(f,v,now)
         for k,v in old.get('records',{}).items():
             f=files.get(k)
-            if eligible(f,v) and f['mimeType'] in (PDF,word) and v['ts']>topics.get(k,{}).get('ts',0):
+            if (not historical or opaque(k) not in blocked_recovery) and eligible(f,v) and f['mimeType'] in (PDF,word) and v['ts']>topics.get(k,{}).get('ts',0):
                 topics[k]={a:b for a,b in v.items() if a!='content'}
         for k,v in old.get('sealedRecords',{}).items():
             f=known.get(k)
-            if eligible(f,v) and v.get('extracted',v['ts'])>sealed.get(k,{}).get('extracted',sealed.get(k,{}).get('ts',0)):
+            if (not historical or k not in blocked_recovery) and eligible(f,v) and v.get('extracted',v['ts'])>sealed.get(k,{}).get('extracted',sealed.get(k,{}).get('ts',0)):
                 sealed[k]=v
         for k,v in old.get('outcomes',{}).items():
             f=known.get(k)
-            if f and f.get('capabilities',{}).get('canDownload') and not f.get('resourceKey') and f.get('version')==v.get('v') and isinstance(v.get('next'),int) and 0<=v['next']<=now+31*86400 and v['next']>outcomes.get(k,{}).get('next',0):outcomes[k]=v
+            if (not historical or k not in live_outcomes) and f and f.get('capabilities',{}).get('canDownload') and not f.get('resourceKey') and f.get('version')==v.get('v') and isinstance(v.get('next'),int) and 0<=v['next']<=now+31*86400 and v['next']>outcomes.get(k,{}).get('next',0):outcomes[k]=v
     try:
         req=urllib.request.Request('https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/topics.json?check='+str(int(time.time())))
         with urllib.request.build_opener(NoRedirect).open(req,timeout=15) as prev:
@@ -263,12 +289,15 @@ def main():
             if live_cache.get('terms')==terms:previous_run=live_cache.get('run',{})
     except Exception:print('No usable prior topic index')
     MAX_MEDIA_REQUESTS=adaptive_budget(previous_run,now)
+    media_interval=adaptive_pacing(previous_run,now)
+    live_outcomes=set(outcomes)
+    blocked_recovery={k for k,v in outcomes.items() if deny_historical_cache(v)}
     # Recent successful artifacts recover a transiently degraded index. Every cached
     # record is filtered by the current complete anonymous inventory and exact version.
     from pathlib import Path
     for cache in sorted(Path(outdir).glob('recover-topics-*.json')):
         try:
-            if cache.stat().st_size<=96000000:merge_cache(json.loads(cache.read_text()))
+            if cache.stat().st_size<=96000000:merge_cache(json.loads(cache.read_text()),historical=True)
         except Exception:print('Ignoring invalid historical cache')
     # Previously reviewed plaintext may remain available during temporary download failures
     # only when every individual excerpt still matches the explicit approved hash and the
@@ -313,7 +342,7 @@ def main():
             tag=opaque(k)
             diagnostics[k]['status']=status
             outcomes[tag]=next_outcome(item,status,now)
-            transient= status in ('network','request-budget','transfer-budget','timeout','drive-circuit-open') or status.startswith(('http-429','http-5','http-403-html')) or any(x in status for x in ('automatedQueries','unusualTraffic','rateLimitExceeded','userRateLimitExceeded'))
+            transient= status in ('network','request-budget','transfer-budget','timeout','drive-circuit-open') or status.startswith(('http-429','http-5','http-403-html')) or any(x in status for x in ('automatedQueries','unusualTraffic','rateLimitExceeded','userRateLimitExceeded','RATE_LIMIT_EXCEEDED'))
             if transient and not pages:
                 # Retain exact-version cache after current anonymous revalidation.
                 if tag in sealed or k in topics:diagnostics[k]['status']='cached-after-'+status
@@ -388,8 +417,8 @@ def main():
     # One publication identity for the bank, topics and health, even if serialization is slow.
     global publication_checked
     publication_checked=int(time.time())
-    run=dict(checked=publication_checked,media_budget=MAX_MEDIA_REQUESTS,media_requests=media_calls,blocked=blocked,traffic_events=traffic_events,new_content=sum(bool(v.get('content')) for v in sealed.values())-previous_content)
-    health=dict(checked=publication_checked,inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=MAX_REQUESTS-limit,metadata_requests=metadata_calls,media_requests=media_calls,media_budget=MAX_MEDIA_REQUESTS,traffic_events=traffic_events,new_content=run['new_content'],download_bytes=MAX_BYTES-remaining_bytes,blocked=blocked,encrypted_pages_known=sum(v.get('page_count',0) for v in sealed.values()),encrypted_chunks_known=sum(v.get('chunk_count',0) for v in sealed.values()),diagnostic_counts=dict(Counter(v['status'] for v in diagnostics.values())),reviewed_sources=len({d['source'] for d in docs}),reviewed_passages=sum(len(d['passages']) for d in {d['source']:d for d in docs}.values()),
+    run=dict(checked=publication_checked,media_budget=MAX_MEDIA_REQUESTS,media_interval=media_interval,media_requests=media_calls,blocked=blocked,traffic_events=traffic_events,new_content=sum(bool(v.get('content')) for v in sealed.values())-previous_content)
+    health=dict(checked=publication_checked,inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=MAX_REQUESTS-limit,metadata_requests=metadata_calls,media_requests=media_calls,media_budget=MAX_MEDIA_REQUESTS,media_interval=media_interval,traffic_events=traffic_events,new_content=run['new_content'],download_bytes=MAX_BYTES-remaining_bytes,blocked=blocked,encrypted_pages_known=sum(v.get('page_count',0) for v in sealed.values()),encrypted_chunks_known=sum(v.get('chunk_count',0) for v in sealed.values()),diagnostic_counts=dict(Counter(v['status'] for v in diagnostics.values())),reviewed_sources=len({d['source'] for d in docs}),reviewed_passages=sum(len(d['passages']) for d in {d['source']:d for d in docs}.values()),
         pending_content=sum(1 for g in groups for f in g if not sealed.get(opaque(f['id']),{}).get('content')),
         eligible_inventory=sum(map(len,groups)),content_coverage_pct=round(100*sum(bool(v.get('content')) for v in sealed.values())/len(files),2))
     with open(os.path.join(outdir,'health.json'),'w') as stream:json.dump(health,stream,separators=(',',':'))

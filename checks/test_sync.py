@@ -5,11 +5,11 @@ from threading import Lock
 from unittest.mock import patch
 SOURCE=Path('review/search.py').read_text(encoding='utf-8')
 TREE=ast.parse(SOURCE)
-NAMES={'RequestBudgetExhausted','RetryExhausted','DriveBlocked','TransferBudgetExhausted','NoRedirect','get','children','walk','eligible_cached','refresh_verified','next_outcome','outcome_due','media_plan','adaptive_budget','needs_processing'}
+NAMES={'RequestBudgetExhausted','RetryExhausted','DriveBlocked','TransferBudgetExhausted','NoRedirect','get','children','walk','eligible_cached','refresh_verified','next_outcome','outcome_due','media_plan','adaptive_budget','adaptive_pacing','deny_historical_cache','needs_processing'}
 CODE=compile(ast.Module(body=[node for node in TREE.body if isinstance(node,(ast.FunctionDef,ast.ClassDef)) and node.name in NAMES],type_ignores=[]),'review/search.py','exec')
 class Sync(unittest.TestCase):
     def setUp(self):
-        self.ns=dict(urllib=urllib,re=re,time=time,random=random,json=json,root='root',key='fake-key-only-for-offline-test',limit=20,MAX_MEDIA_REQUESTS=48,remaining_bytes=100000000,lock=Lock(),next_request=0.0,cooldown_until=0.0,blocked=False,metadata_calls=0,media_calls=0,traffic_events=0)
+        self.ns=dict(urllib=urllib,re=re,time=time,random=random,json=json,root='root',key='fake-key-only-for-offline-test',limit=20,MAX_MEDIA_REQUESTS=48,remaining_bytes=100000000,lock=Lock(),next_request=0.0,cooldown_until=0.0,blocked=False,metadata_calls=0,media_calls=0,traffic_events=0,media_interval=2.5)
         exec(CODE,self.ns)
     def test_multi_parent_pagination(self):
         calls=[]
@@ -67,6 +67,7 @@ class Sync(unittest.TestCase):
         with patch('urllib.request.build_opener',return_value=Opener()) as opener,patch('time.sleep'):
             with self.assertRaises(urllib.error.HTTPError):self.ns['get'](dict(id='fixture'),dict(alt='media'),True)
             self.assertFalse(self.ns['blocked'])
+            self.assertEqual(self.ns['traffic_events'],0)
             self.assertEqual(opener.call_count,1)
     def test_rate_limit_retry(self):
         class Response:
@@ -83,6 +84,7 @@ class Sync(unittest.TestCase):
         with patch('urllib.request.build_opener',return_value=o),patch('time.sleep'):
             self.assertEqual(self.ns['get'](dict(id='fixture'),{}),{'files':[]})
         self.assertEqual(o.n,2)
+        self.assertEqual(self.ns['traffic_events'],1)
         self.assertEqual(self.ns['metadata_calls'],2)
     def test_media_plan_has_no_wasted_capacity(self):
         plan=self.ns['media_plan']
@@ -121,6 +123,21 @@ class Sync(unittest.TestCase):
         self.assertEqual(f(dict(healthy,checked=now-90000),now),48)
         self.assertEqual(f(dict(healthy,media_budget=1000),now),48)
         self.assertEqual(f(dict(healthy,new_content=0),now),48)
+    def test_pacing_recovers_gradually(self):
+        pacing=self.ns['adaptive_pacing']; now=200000
+        healthy=dict(checked=now-100,media_interval=6,new_content=20,blocked=False,traffic_events=0)
+        self.assertEqual(pacing({},now),2.5)
+        self.assertEqual(pacing(healthy,now),5.5)
+        self.assertEqual(pacing(dict(healthy,blocked=True),now),9)
+        self.assertEqual(pacing(dict(healthy,traffic_events=1,media_interval=9),now),10)
+        self.assertEqual(pacing(dict(healthy,checked=now-90000),now),2.5)
+        self.assertEqual(pacing(dict(healthy,media_interval=1000),now),2.5)
+    def test_historical_cache_denial(self):
+        denied=self.ns['deny_historical_cache']
+        for status in ('http-403-insufficientFilePermissions','http-401','http-404','screened-no-full-text','restricted-or-large'):
+            self.assertTrue(denied(dict(status=status)),status)
+        for status in ('http-403-html_automatedQueries','http-403-userRateLimitExceeded','http-403-dailyLimitExceeded','http-429','partial','readable'):
+            self.assertFalse(denied(dict(status=status)),status)
     def test_complete_cache_no_age_churn(self):
         f=dict(version='7')
         old=dict(v='7',ts=1000,extracted=1,content=['opaque'],status='readable')
