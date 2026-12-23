@@ -6,7 +6,7 @@ on:
     branches: [main]
     types: [completed]
   push:
-    paths: ['extension/**', '.github/workflows/test-extension.yml']
+    paths: ['extension/**', 'review/search.py', 'checks/test_sync.py', '.github/workflows/test-extension.yml']
 permissions:
   contents: read
 jobs:
@@ -18,6 +18,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Offline SPA, picker and Drive pacing regression
+        run: |
+          node extension/spa-test.mjs
+          python3 -m unittest discover -s checks -p test_sync.py
       - run: |
           node --input-type=module <<'JS'
           import vm from 'node:vm';

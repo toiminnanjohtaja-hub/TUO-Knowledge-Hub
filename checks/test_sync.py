@@ -5,11 +5,11 @@ from threading import Lock
 from unittest.mock import patch
 SOURCE=Path('review/search.py').read_text(encoding='utf-8')
 TREE=ast.parse(SOURCE)
-NAMES={'RequestBudgetExhausted','RetryExhausted','DriveBlocked','TransferBudgetExhausted','NoRedirect','get','children','walk','eligible_cached','refresh_verified','next_outcome','outcome_due','media_plan','adaptive_budget','adaptive_pacing','deny_historical_cache','needs_processing'}
+NAMES={'RequestBudgetExhausted','RetryExhausted','DriveBlocked','TransferBudgetExhausted','NoRedirect','get','children','walk','eligible_cached','refresh_verified','next_outcome','outcome_due','media_plan','adaptive_budget','adaptive_pacing','metadata_pacing','deny_historical_cache','needs_processing'}
 CODE=compile(ast.Module(body=[node for node in TREE.body if isinstance(node,(ast.FunctionDef,ast.ClassDef)) and node.name in NAMES],type_ignores=[]),'review/search.py','exec')
 class Sync(unittest.TestCase):
     def setUp(self):
-        self.ns=dict(urllib=urllib,re=re,time=time,random=random,json=json,root='root',key='fake-key-only-for-offline-test',limit=20,MAX_MEDIA_REQUESTS=48,remaining_bytes=100000000,lock=Lock(),next_request=0.0,cooldown_until=0.0,blocked=False,metadata_calls=0,media_calls=0,traffic_events=0,media_interval=2.5)
+        self.ns=dict(urllib=urllib,re=re,time=time,random=random,json=json,root='root',key='fake-key-only-for-offline-test',limit=20,MAX_MEDIA_REQUESTS=48,remaining_bytes=100000000,lock=Lock(),next_request=0.0,cooldown_until=0.0,blocked=False,metadata_calls=0,media_calls=0,traffic_events=0,media_interval=2.5,metadata_interval=0.55)
         exec(CODE,self.ns)
     def test_multi_parent_pagination(self):
         calls=[]
@@ -146,6 +146,12 @@ class Sync(unittest.TestCase):
         self.assertTrue(needs(dict(old,status='partial'),None,f,10000000))
         self.assertTrue(needs(None,None,f,10000000))
         self.assertFalse(needs(None,dict(v='7',next=10000001),f,10000000))
+    def test_metadata_pacing(self):
+        p=self.ns['metadata_pacing']
+        self.assertEqual(p(2.5),0.55)
+        self.assertEqual(p(6),1.2)
+        self.assertEqual(p(10),1.5)
+
     def test_request_budget(self):
         self.ns['limit']=0
         with patch('urllib.request.build_opener') as opener:
