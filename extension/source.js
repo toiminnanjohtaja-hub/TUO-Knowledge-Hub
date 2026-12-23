@@ -211,13 +211,18 @@ async function build(question){
 }
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
  if(typeof msg?.question!=='string'||!msg.question.trim()||sender.id!==chrome.runtime.id)return false;
- if(sender.frameId!==0||routeAgentIndex(sender.url)<0)return false;
- if(msg.kind==='sharepoint-candidates'){
-  if(typeof sharePointPilotConfig==='undefined'||typeof sharePointCandidates!=='function'){reply(null);return false;}
-  sharePointCandidates(msg.question,sharePointPilotConfig).then(reply,()=>reply(null));return true;
- }
- if(typeof sharePointPilotConfig!=='undefined'&&typeof isSharePointProbe==='function'&&isSharePointProbe(msg.question)){
-  sharePointProbe(msg.question,sharePointPilotConfig).then(reply,()=>reply(null));return true;
- }
- build(msg.question).then(reply,()=>reply(null));return true;
+ if(sender.frameId!==0||!Number.isInteger(sender.tab?.id))return false;
+ // The message's frame URL can remain at the initial document after SPA navigation.
+ // Only the browser's current top-level tab URL may authorize a request.
+ try{if(new URL(sender.url).origin!=='https://copilot.cloud.microsoft')return false;}catch{return false;}
+ (async()=>{
+  const tab=await chrome.tabs.get(sender.tab.id);
+  if(routeAgentIndex(tab.url)<0)return reply(null);
+  if(msg.kind==='sharepoint-candidates'){
+   if(typeof sharePointPilotConfig==='undefined'||typeof sharePointCandidates!=='function')return reply(null);
+   return reply(await sharePointCandidates(msg.question,sharePointPilotConfig));
+  }
+  if(typeof sharePointPilotConfig!=='undefined'&&typeof isSharePointProbe==='function'&&isSharePointProbe(msg.question))return reply(await sharePointProbe(msg.question,sharePointPilotConfig));
+  return reply(await build(msg.question));
+ })().catch(()=>reply(null));return true;
 });

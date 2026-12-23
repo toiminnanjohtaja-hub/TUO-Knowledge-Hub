@@ -17,11 +17,17 @@ assert.equal(await vm.runInContext('openNativePicker(()=>true)',sandbox),true);
 assert.equal(clicks,1);assert.equal(menuClicks,1);
 assert.equal(await vm.runInContext('openNativePicker(()=>false)',sandbox),false);
 assert.equal(clicks,1);assert.equal(menuClicks,1);
-const worker={URL,tuoAgentRoutes:routes,chrome:sandbox.chrome,sharePointPilotConfig:{},sharePointCandidates:async()=>['fixture']};
+let currentTab=origin+'/';
+const worker={URL,tuoAgentRoutes:routes,chrome:{...sandbox.chrome,tabs:{get:async()=>({url:currentTab})}},sharePointPilotConfig:{},sharePointCandidates:async()=>['fixture']};
 vm.createContext(worker);
 vm.runInContext(readFileSync('extension/source.js','utf8'),worker);
 const msg={kind:'sharepoint-candidates',question:'synthetic test'};
-for(const u of [origin+'/',origin+'/chat/agent/T_other',routes[0]+'extra'])assert.equal(listener(msg,{id:'fixture',url:u,frameId:0},()=>assert.fail()),false);
-assert.equal(listener(msg,{id:'fixture',url:routes[0],frameId:1},()=>assert.fail()),false);
-for(const u of routes)await new Promise(resolve=>assert.equal(listener(msg,{id:'fixture',url:u+'/conversation/abc',frameId:0},v=>{assert.equal(v[0],'fixture');resolve()}),true));
+const sender={id:'fixture',url:origin+'/',frameId:0,tab:{id:123}};
+for(const u of [origin+'/',origin+'/chat/agent/T_other',routes[0]+'extra']){
+ currentTab=u; await new Promise(resolve=>assert.equal(listener(msg,sender,v=>{assert.equal(v,null);resolve()}),true));
+}
+assert.equal(listener(msg,{...sender,frameId:1},()=>assert.fail()),false);
+assert.equal(listener(msg,{...sender,url:'https://other.example'},()=>assert.fail()),false);
+for(const u of routes){currentTab=u+'/conversation/abc';await new Promise(resolve=>assert.equal(listener(msg,sender,v=>{assert.equal(v[0],'fixture');resolve()}),true));}
+
 console.log('PASS: SPA navigation to all four agents, exact routes, native picker menu selection and worker rejection outside approved routes');
