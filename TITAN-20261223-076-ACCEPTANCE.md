@@ -1,0 +1,8 @@
+# 0.7.6 live acceptance, 23 December 2026
+
+- HR regression: PASS. A new conversation, actual Chrome 0.7.6, ordinary personnel question. Original public strategy page 3 passage was automatically selected, supplied to Copilot and correctly answered with original document and page.
+- SharePoint synthetic-only end-to-end: HR (prior test), IT, Legal, and TUO Knowledge Test all returned the correct test identifier and numerical value. IT and Legal provided original file links; Test displayed the original file link label and uncertainty about version. No official internal documents were copied or transferred.
+- GitHub Actions feed run 51276728696 succeeded. Latest completed publication 51212264685, inventory 1668, index 710, content 524, eligible pending 1141, no traffic events in last published batch. Bounded manual additional run 51277492789 started; do not treat as completed until its publication and health status are verified.
+- Current production repository already implements character-bounded chunking, adaptive media quota, retries and circuit breaker. No unnecessary extension changes.
+- Microsoft documentation: Basic agents accessing shared tenant data are metered; native file upload is allowed, but not a fully automated persistent source. Purview sensitivity labels and EXTRACT rights may restrict AI processing even when the file is viewable. Do not copy unrestricted internal SharePoint content into prompts via the extension. No new billing or administrative approvals.
+- Full production remains NO-GO: pending Drive coverage, tenant data policy/access, full 100 live agent tests and lifecycle verification.
