@@ -134,10 +134,12 @@ def refresh_verified(v,now):
 
 def outcome_due(f,previous,now):
     if not previous or previous.get('v')!=f.get('version'):return True
+    # Migrate false restricted outcomes from the old missing-parent gate.
+    if previous.get('status')=='restricted' and f.get('capabilities',{}).get('canDownload') is True:return True
     return now>=previous.get('next',0)
 
 def next_outcome(f,status,now):
-    if status in ('empty','screened-no-full-text','restricted-or-large','parser-failed','review','mismatch','verification-failed','partial'):wait=7*86400
+    if status in ('empty','screened-no-full-text','restricted-or-large','parser-failed','review','mismatch','verification-failed','partial','public-gate-rejected'):wait=7*86400
     elif status.startswith(('http-403-dailyLimit','http-403-quotaExceeded','http-403-storageQuotaExceeded')):wait=24*3600
     elif status.startswith(('http-403-rateLimitExceeded','http-403-userRateLimitExceeded','http-403-RATE_LIMIT_EXCEEDED','http-403-html','http-429','http-5')) or status in ('network','timeout','request-budget','transfer-budget','drive-circuit-open','time-budget'):wait=5*3600
     elif status.startswith(('http-403','http-404','http-401')):wait=7*86400
@@ -170,7 +172,7 @@ def metadata_pacing(media):
 def deny_historical_cache(outcome):
     status=outcome.get('status','')
     # A previous definitive denial/screening must not be undone by stale artifacts.
-    if status.startswith(('http-401','http-404')) or status in ('screened-no-full-text','restricted-or-large','restricted','resource-key-held'):return True
+    if status.startswith(('http-401','http-404')) or status in ('screened-no-full-text','restricted-or-large','restricted','public-gate-rejected','resource-key-held'):return True
     if status.startswith('http-403'):
         return not any(x in status for x in ('html','automatedQueries','unusualTraffic','rateLimitExceeded','userRateLimitExceeded','RATE_LIMIT_EXCEEDED','dailyLimit','quotaExceeded','storageQuotaExceeded'))
     return False
@@ -210,7 +212,7 @@ def walk():
             if f['id'] in seen:continue
             seen.add(f['id'])
             if f['mimeType']=='application/vnd.google-apps.folder':queue.append(f)
-            else:files[f['id']]=f
+            else:files[f['id']]=dict(f,_inventoryParent={k:parent[k] for k in ('id','resourceKey') if k in parent})
     if not files:raise ValueError('empty inventory')
     print('TEST RESULT folders',len(seen)-len(files),'inventory requests',metadata_calls)
     return files
@@ -218,16 +220,31 @@ pdf='application/pdf'
 word='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 from extractor import extract_data,safe_chunks,SUPPORTED,IMAGES,EXPORT,PDF
 def public_version_matches(f):
-    # Never authorize access from the service account's visibility alone.
+    # The anonymous API omits parents from some individual file responses.
+    # Require the exact public version, and re-list the original inventory
+    # parent if the response did not establish membership. Never use the
+    # authenticated service identity for either metadata check.
     raw=get(f,dict(fields='id,version,md5Checksum,trashed,capabilities(canDownload),parents',supportsAllDrives='true'),True)
     fresh=json.loads(raw)
-    return bool(fresh.get('id')==f['id'] and not fresh.get('trashed') and fresh.get('version')==f.get('version') and fresh.get('md5Checksum')==f.get('md5Checksum') and fresh.get('capabilities',{}).get('canDownload') and (not f.get('parents') or set(fresh.get('parents',[]))==set(f['parents'])))
+    def same_version(row):
+        return bool(row.get('id')==f['id'] and isinstance(f.get('version'),str) and f['version'].isdigit() and row.get('version')==f['version'] and row.get('md5Checksum')==f.get('md5Checksum') and row.get('capabilities',{}).get('canDownload') is True)
+    if fresh.get('trashed') is not False or not same_version(fresh):return False
+    parent=f.get('_inventoryParent')
+    original=set(f.get('parents') or [])
+    if fresh.get('parents') is not None:
+        actual=set(fresh['parents'])
+        if original and actual!=original:return False
+        if parent and parent['id'] not in actual:return False
+        if original or parent:return bool(actual)
+    if not parent:return False
+    # children() independently verifies the query scope and completeness.
+    return any(same_version(row) and (not row.get('parents') or parent['id'] in row['parents']) for row in children([parent]))
 
 def parse(f):
     try:
         if not f.get('capabilities',{}).get('canDownload'):return 'restricted',[]
         mime=f['mimeType']
-        if drive_media_token and not public_version_matches(f):return 'restricted',[]
+        if drive_media_token and not public_version_matches(f):return 'public-gate-rejected',[]
         if mime in EXPORT:
             raw=get(f,dict(mimeType=EXPORT[mime]),True,True)
             mime=EXPORT[mime]
@@ -235,7 +252,7 @@ def parse(f):
             if not 0<int(f.get('size',0))<=24000000:return 'restricted-or-large',[]
             raw=get(f,dict(alt='media',supportsAllDrives='true'),True)
             if len(raw)!=int(f['size']) or hashlib.md5(raw).hexdigest()!=f.get('md5Checksum'):return 'mismatch',[]
-        if drive_media_token and not public_version_matches(f):return 'restricted',[]
+        if drive_media_token and not public_version_matches(f):return 'public-gate-rejected',[]
         return extract_data(raw,mime)
     except urllib.error.HTTPError as e:return 'http-'+str(e.code)+'-'+getattr(e,'safe_reason',''),[]
     except DriveBlocked:return 'drive-circuit-open',[]
@@ -439,7 +456,7 @@ def main():
     global publication_checked
     publication_checked=int(time.time())
     run=dict(checked=publication_checked,media_budget=MAX_MEDIA_REQUESTS,media_interval=media_interval,metadata_interval=metadata_interval,media_requests=media_calls,blocked=blocked,traffic_events=traffic_events,new_content=sum(bool(v.get('content')) for v in sealed.values())-previous_content)
-    health=dict(auth_mode='service-account-public-gated' if drive_media_token else 'anonymous',checked=publication_checked,inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=MAX_REQUESTS-limit,metadata_requests=metadata_calls,media_requests=media_calls,media_budget=MAX_MEDIA_REQUESTS,media_interval=media_interval,metadata_interval=metadata_interval,traffic_events=traffic_events,new_content=run['new_content'],download_bytes=MAX_BYTES-remaining_bytes,blocked=blocked,encrypted_pages_known=sum(v.get('page_count',0) for v in sealed.values()),encrypted_chunks_known=sum(v.get('chunk_count',0) for v in sealed.values()),diagnostic_counts=dict(Counter(v['status'] for v in diagnostics.values())),reviewed_sources=len({d['source'] for d in docs}),reviewed_passages=sum(len(d['passages']) for d in {d['source']:d for d in docs}.values()),
+    health=dict(planned_media_groups=len(ordered),auth_mode='service-account-public-gated' if drive_media_token else 'anonymous',checked=publication_checked,inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=MAX_REQUESTS-limit,metadata_requests=metadata_calls,media_requests=media_calls,media_budget=MAX_MEDIA_REQUESTS,media_interval=media_interval,metadata_interval=metadata_interval,traffic_events=traffic_events,new_content=run['new_content'],download_bytes=MAX_BYTES-remaining_bytes,blocked=blocked,encrypted_pages_known=sum(v.get('page_count',0) for v in sealed.values()),encrypted_chunks_known=sum(v.get('chunk_count',0) for v in sealed.values()),diagnostic_counts=dict(Counter(v['status'] for v in diagnostics.values())),reviewed_sources=len({d['source'] for d in docs}),reviewed_passages=sum(len(d['passages']) for d in {d['source']:d for d in docs}.values()),
         pending_content=sum(1 for g in groups for f in g if not sealed.get(opaque(f['id']),{}).get('content')),
         eligible_inventory=sum(map(len,groups)),content_coverage_pct=round(100*sum(bool(v.get('content')) for v in sealed.values())/len(files),2))
     with open(os.path.join(outdir,'health.json'),'w') as stream:json.dump(health,stream,separators=(',',':'))
