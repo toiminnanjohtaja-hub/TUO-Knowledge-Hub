@@ -1,0 +1,67 @@
+name: Keyless public Drive service account probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/drive-service-probe.yml']
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  public-drive-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify OIDC and public Drive access without recording content
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.parse, urllib.error, sys
+          provider='//iam.googleapis.com/projects/593125263756/locations/global/workloadIdentityPools/tuo-hub-github/providers/github-actions'
+          account='tuo-hub-public-drive-reader@tuo-knowledge-hub.iam.gserviceaccount.com'
+          scope='https://www.googleapis.com/auth/drive.readonly'
+          root='1SEF2-BdoH69qyV8FtQBjdjrWZJWuvBKM'
+          pdf='1LN4-HF7AEFq2PsKbzaFPqrK_C8ygZ3cR'
+          def request(label,url,headers=None,data=None,maximum=1024*1024):
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url,headers=headers or {},data=data),timeout=30) as r:
+                      raw=r.read(maximum+1)
+                      if len(raw)>maximum: raise ValueError('response exceeds probe cap')
+                      print(label, 'HTTP', r.status, flush=True)
+                      return raw
+              except urllib.error.HTTPError as ex:
+                  raw=ex.read(4096)
+                  reason='unknown'
+                  try:
+                      error=json.loads(raw).get('error',{})
+                      reason=error.get('status') or (error.get('errors') or [{}])[0].get('reason') if isinstance(error,dict) else error
+                  except Exception:
+                      if b'automatedQueries' in raw: reason='automatedQueries'
+                  # Don't log response bodies or tokens.
+                  print(label,'HTTP',ex.code,'reason',str(reason)[:60],flush=True)
+                  sys.exit(1)
+          url=os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']+'&'+urllib.parse.urlencode({'audience':'https:'+provider})
+          jwt=json.loads(request('GitHub OIDC',url,{'Authorization':'Bearer '+os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']}))['value']
+          sts=json.loads(request('Google STS','https://sts.googleapis.com/v1/token',{'Content-Type':'application/x-www-form-urlencoded'},urllib.parse.urlencode({'audience':provider,'grant_type':'urn:ietf:params:oauth:grant-type:token-exchange','requested_token_type':'urn:ietf:params:oauth:token-type:access_token','scope':'https://www.googleapis.com/auth/cloud-platform','subject_token_type':'urn:ietf:params:oauth:token-type:jwt','subject_token':jwt}).encode()))['access_token']
+          token=json.loads(request('IAM short-lived read-only token','https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/'+account+':generateAccessToken',{'Authorization':'Bearer '+sts,'Content-Type':'application/json'},json.dumps({'scope':[scope],'lifetime':'900s'}).encode()))['accessToken']
+          auth={'Authorization':'Bearer '+token}
+          base='https://www.googleapis.com/drive/v3/files'
+          def get(label,path,params=None,maximum=1024*1024):
+              return request(label,base+path+('?' + urllib.parse.urlencode(params) if params else ''),auth,maximum=maximum)
+          def metadata(label,ident):
+              m=json.loads(get(label,'/'+ident,{'fields':'id,mimeType,trashed,capabilities(canDownload),permissions(type,role)','supportsAllDrives':'true'}))
+              if m.get('trashed') or not any(p.get('type')=='anyone' and p.get('role') in ('reader','commenter','writer') for p in m.get('permissions',[])):
+                  print(label,'public access not verified; no further processing')
+                  sys.exit(2)
+              return m
+          metadata('Root public metadata',root)
+          data=json.loads(get('Root child inventory','',{'q':"'"+root+"' in parents and trashed = false",'fields':'nextPageToken,files(id,mimeType)','pageSize':'100','supportsAllDrives':'true','includeItemsFromAllDrives':'true'}))
+          print('Root child count on first page:',len(data.get('files',[])),'next page:',bool(data.get('nextPageToken')))
+          if not data.get('files'): sys.exit(3)
+          m=metadata('Previously verified public PDF metadata',pdf)
+          if m.get('mimeType')!='application/pdf' or not m.get('capabilities',{}).get('canDownload'): sys.exit(4)
+          auth['Range']='bytes=0-4095'
+          raw=get('Bounded public PDF download','/'+pdf,{'alt':'media','supportsAllDrives':'true'},maximum=8*1024*1024)
+          if not raw.startswith(b'%PDF-'): sys.exit(5)
+          print('PASS: authenticated public Drive listing and PDF bytes verified. No content published.')
+          PY
