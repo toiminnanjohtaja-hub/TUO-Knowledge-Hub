@@ -1,0 +1,7 @@
+# 0.7.9 browser acceptance (2026-12-23)
+
+- Fixed actual SPA issue: browser can report original document URL in runtime MessageSender. Now use tabs.get(sender.tab.id) to verify current top-level URL; require same Copilot origin, top frame, own extension ID and exact local allowlist. Add host_permissions for the same Copilot origin already used by the content script, not new origins or broad tabs permission.
+- Local Chrome extension reload from standard UI verified version 0.7.9 enabled, no user intervention.
+- Actual browser, Copilot Chat Basic: opening HR from home and switching to IT, Legal and TUO Knowledge Test within Copilot all returned the synthetic SharePoint test-file name. Verified native picker opens from suggestion click in 0.7.8. Prior 0.7.7 native user-selected attachment test returned expected synthetic values in all four agents. On 0.7.9 TUO Knowledge Test automatically inserted actual Google Drive excerpts and answered the public rules question (Turku). No production private file attached for testing.
+- Full automatic SharePoint attachment and unrestricted Drive coverage remain NO-GO. Verified live health before pacing adjustment: 1668 inventory, 614 content, 715 indexed, 1051 pending eligible; 403 automatedQueries caused circuit to open after 28 media requests. No quota evasion. Next scheduled run pending.
+- Local manifest unchanged from prior 0.7.8 except version and explicit Copilot host permission. Never commit actual local routes or key. User documents remain unchanged.
