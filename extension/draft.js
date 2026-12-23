@@ -19,6 +19,47 @@ function note(text){
  n.style.cssText='position:fixed;top:12%;right:1rem;background:#fff3cd;color:#222;padding:1rem;z-index:2147483647';
  document.body.append(n);setTimeout(()=>n.remove(),8000);
 }
+
+// A metadata-only suggestion is never added to a Copilot prompt. The native
+// picker is opened only by the user's click; Microsoft decides attachment rights.
+let suggestionPanel=null, suggestionSequence=0;
+function clearSuggestions(){suggestionSequence++;suggestionPanel?.remove();suggestionPanel=null;}
+function showSharePointSuggestions(rows,box,q,url){
+ clearSuggestions();
+ if(!Array.isArray(rows))rows=[];
+ const panel=document.createElement('section');suggestionPanel=panel;
+ panel.setAttribute('aria-label','TUO SharePoint -lähde-ehdotukset');
+ panel.style.cssText='position:fixed;right:1rem;bottom:7rem;max-width:min(420px,90vw);max-height:50vh;overflow:auto;background:white;color:#222;border:1px solid #999;border-radius:8px;padding:12px;z-index:2147483647;box-shadow:0 4px 16px #0003';
+ const title=document.createElement('strong');title.textContent='SharePoint – ehdotetut tiedostot';panel.append(title);
+ const desc=document.createElement('p');desc.textContent='Lähde-ehdotukset, ei vielä sisältöä. Valitse pilvitiedosto Copilotin omassa valitsimessa. Viestiä ei lähetetä automaattisesti.';panel.append(desc);
+ if(!rows.length){const empty=document.createElement('p');empty.textContent='Ei osumia tai hakuyhteys ei ole käytettävissä. Voit jatkaa ilman SharePointia.';panel.append(empty);}
+ for(const row of rows){
+  if(typeof row.title!=='string'||typeof row.url!=='string')continue;
+  const line=document.createElement('div'), label=document.createElement('span');label.textContent=row.title+' ';line.append(label);
+  let safe;try{safe=new URL(row.url);if(safe.protocol!=='https:'||!/^[-a-z0-9]+\.sharepoint\.com$/i.test(safe.hostname)||safe.username||safe.password)continue;}catch{continue;}
+  const a=document.createElement('a');a.textContent='Avaa';a.href=safe.href;a.target='_blank';a.rel='noopener noreferrer';line.append(a);
+  const pick=document.createElement('button');pick.type='button';pick.textContent='Liitä Copilotissa';pick.addEventListener('click',async e=>{
+   if(!e.isTrusted||location.href!==url||!box.isConnected||clean(box.innerText)!==q)return clearSuggestions();
+   let copied=false;try{await navigator.clipboard.writeText(row.title);copied=true;}catch{}
+   const btn=[...document.querySelectorAll('button')].find(x=>['Lisää ja hallitse lähteitä','Add and manage sources'].includes(x.getAttribute('aria-label'))&&x.getClientRects().length);
+   if(btn)btn.click();
+   note((copied?'Tiedoston nimi kopioitu. ':'')+'Valitse Liitä pilvitiedostoja, hae tiedoston nimi ja valitse tiedosto.');
+  });line.append(pick);panel.append(line);
+ }
+ const proceed=document.createElement('button');proceed.type='button';proceed.textContent='Jatka ilman SharePointia';proceed.addEventListener('click',e=>{if(!e.isTrusted||location.href!==url||!box.isConnected||clean(box.innerText)!==q)return clearSuggestions();clearSuggestions();const b=send();if(b&&!b.disabled)b.click();});panel.append(proceed);
+ const close=document.createElement('button');close.type='button';close.textContent='Sulje';close.addEventListener('click',clearSuggestions);panel.append(close);
+ document.body.append(panel);
+}
+async function suggestSharePoint(box,q,url){
+ const sequence=++suggestionSequence;
+ try{
+  const rows=await chrome.runtime.sendMessage({kind:'sharepoint-candidates',question:q});
+  if(sequence!==suggestionSequence||location.href!==url||!box.isConnected||clean(box.innerText)!==q)return;
+  showSharePointSuggestions(rows,box,q,url);
+ }catch{if(sequence===suggestionSequence&&location.href===url&&box.isConnected&&clean(box.innerText)===q)showSharePointSuggestions([],box,q,url);}
+}
+function wantsSharePoint(q){return /\bsharepoint(?:ista|issa|iin|in)?\b/i.test(q)&&!/\bkuparipilv/i.test(q);}
+
 async function intercept(e){
  const idx=agentIndex();
  if(!agents[idx]||!e.isTrusted||e.defaultPrevented)return;
@@ -32,6 +73,7 @@ async function intercept(e){
  if(!q||q.includes('TUO | Tarkistettu')||q.includes('TUO-haku ei l\u00f6yt\u00e4nyt'))return;
  e.preventDefault();e.stopImmediatePropagation();
  if(busy)return;
+ if(wantsSharePoint(q)){await suggestSharePoint(box,q,location.href);return;}
  busy=true;
  const url=location.href;
  try{
@@ -72,3 +114,5 @@ async function intercept(e){
  finally{busy=false}
 }
 for(const type of ['keydown','click'])window.addEventListener(type,intercept,true);
+window.addEventListener('input',e=>{if(suggestionPanel&&!suggestionPanel.contains(e.target))clearSuggestions();},true);
+window.addEventListener('popstate',clearSuggestions);
