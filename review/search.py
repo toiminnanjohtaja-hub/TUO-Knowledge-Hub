@@ -3,6 +3,13 @@ import os, json, urllib.request, urllib.parse, time, re, subprocess, hashlib, hm
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 key=os.environ.pop('DRIVE_PUBLIC_KEY')
+# Inventory always remains anonymous. Only bounded media retrieval uses the
+# fixed, read-only service identity, with public version gates before/after.
+drive_media_token=''
+if os.environ.pop('DRIVE_SERVICE_MODE','')=='1':
+    from drive_auth import obtain_drive_token
+    drive_media_token=obtain_drive_token()
+    print('TEST RESULT keyless Drive service token obtained; public inventory unchanged')
 MAX_REQUESTS=800
 MAX_MEDIA_REQUESTS=48
 traffic_events=0
@@ -31,7 +38,7 @@ def get(f,query,media=False,export=False,media_budget=None):
     assert re.fullmatch('[a-zA-Z0-9_-]+',f['id'])
     downloading=media and (export or query.get('alt')=='media')
     url='https://www.googleapis.com/drive/v3/files'+('/'+f['id']+('/export' if export else '') if media else '')+'?'+urllib.parse.urlencode(query)
-    h={'X-Goog-Api-Key':key}
+    h={'Authorization':'Bearer '+drive_media_token} if downloading and drive_media_token else {'X-Goog-Api-Key':key}
     resources=f.get('_resourceKeys') or ([f['id']+'/'+f['resourceKey']] if f.get('resourceKey') else [])
     if resources:h['X-Goog-Drive-Resource-Keys']=','.join(resources)
     last_status='network'
@@ -210,10 +217,17 @@ def walk():
 pdf='application/pdf'
 word='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 from extractor import extract_data,safe_chunks,SUPPORTED,IMAGES,EXPORT,PDF
+def public_version_matches(f):
+    # Never authorize access from the service account's visibility alone.
+    raw=get(f,dict(fields='id,version,md5Checksum,trashed,capabilities(canDownload),parents',supportsAllDrives='true'),True)
+    fresh=json.loads(raw)
+    return bool(fresh.get('id')==f['id'] and not fresh.get('trashed') and fresh.get('version')==f.get('version') and fresh.get('md5Checksum')==f.get('md5Checksum') and fresh.get('capabilities',{}).get('canDownload') and (not f.get('parents') or set(fresh.get('parents',[]))==set(f['parents'])))
+
 def parse(f):
     try:
         if not f.get('capabilities',{}).get('canDownload'):return 'restricted',[]
         mime=f['mimeType']
+        if drive_media_token and not public_version_matches(f):return 'restricted',[]
         if mime in EXPORT:
             raw=get(f,dict(mimeType=EXPORT[mime]),True,True)
             mime=EXPORT[mime]
@@ -221,6 +235,7 @@ def parse(f):
             if not 0<int(f.get('size',0))<=24000000:return 'restricted-or-large',[]
             raw=get(f,dict(alt='media',supportsAllDrives='true'),True)
             if len(raw)!=int(f['size']) or hashlib.md5(raw).hexdigest()!=f.get('md5Checksum'):return 'mismatch',[]
+        if drive_media_token and not public_version_matches(f):return 'restricted',[]
         return extract_data(raw,mime)
     except urllib.error.HTTPError as e:return 'http-'+str(e.code)+'-'+getattr(e,'safe_reason',''),[]
     except DriveBlocked:return 'drive-circuit-open',[]
@@ -424,7 +439,7 @@ def main():
     global publication_checked
     publication_checked=int(time.time())
     run=dict(checked=publication_checked,media_budget=MAX_MEDIA_REQUESTS,media_interval=media_interval,metadata_interval=metadata_interval,media_requests=media_calls,blocked=blocked,traffic_events=traffic_events,new_content=sum(bool(v.get('content')) for v in sealed.values())-previous_content)
-    health=dict(checked=publication_checked,inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=MAX_REQUESTS-limit,metadata_requests=metadata_calls,media_requests=media_calls,media_budget=MAX_MEDIA_REQUESTS,media_interval=media_interval,metadata_interval=metadata_interval,traffic_events=traffic_events,new_content=run['new_content'],download_bytes=MAX_BYTES-remaining_bytes,blocked=blocked,encrypted_pages_known=sum(v.get('page_count',0) for v in sealed.values()),encrypted_chunks_known=sum(v.get('chunk_count',0) for v in sealed.values()),diagnostic_counts=dict(Counter(v['status'] for v in diagnostics.values())),reviewed_sources=len({d['source'] for d in docs}),reviewed_passages=sum(len(d['passages']) for d in {d['source']:d for d in docs}.values()),
+    health=dict(auth_mode='service-account-public-gated' if drive_media_token else 'anonymous',checked=publication_checked,inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=MAX_REQUESTS-limit,metadata_requests=metadata_calls,media_requests=media_calls,media_budget=MAX_MEDIA_REQUESTS,media_interval=media_interval,metadata_interval=metadata_interval,traffic_events=traffic_events,new_content=run['new_content'],download_bytes=MAX_BYTES-remaining_bytes,blocked=blocked,encrypted_pages_known=sum(v.get('page_count',0) for v in sealed.values()),encrypted_chunks_known=sum(v.get('chunk_count',0) for v in sealed.values()),diagnostic_counts=dict(Counter(v['status'] for v in diagnostics.values())),reviewed_sources=len({d['source'] for d in docs}),reviewed_passages=sum(len(d['passages']) for d in {d['source']:d for d in docs}.values()),
         pending_content=sum(1 for g in groups for f in g if not sealed.get(opaque(f['id']),{}).get('content')),
         eligible_inventory=sum(map(len,groups)),content_coverage_pct=round(100*sum(bool(v.get('content')) for v in sealed.values())/len(files),2))
     with open(os.path.join(outdir,'health.json'),'w') as stream:json.dump(health,stream,separators=(',',':'))
