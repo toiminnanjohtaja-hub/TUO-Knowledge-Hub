@@ -62,6 +62,25 @@ jobs:
                   sys.exit(2)
               return m
           metadata('Root public metadata',root)
+          # Compare anonymous list and get response fields for a representative nested PDF.
+          fields='id,version,md5Checksum,trashed,capabilities(canDownload),parents,mimeType'
+          public_headers={'X-Goog-Api-Key':os.environ['DRIVE_PUBLIC_KEY']}
+          def anon(path,params):
+              return json.loads(request('Anonymous metadata',base+path+'?'+urllib.parse.urlencode(params),public_headers))
+          sample=anon('/'+pdf,{'fields':fields,'supportsAllDrives':'true'})
+          print('PDF get metadata presence:',{k:k in sample for k in ('id','version','md5Checksum','trashed','parents','capabilities')}, 'download',sample.get('capabilities',{}).get('canDownload'),flush=True)
+          folders=[root]
+          for _ in range(8):
+              if not folders:break
+              parent=folders.pop(0)
+              listing=anon('',{'q':"'"+parent+"' in parents and trashed=false",'fields':'nextPageToken,files('+fields+')','pageSize':'100','supportsAllDrives':'true','includeItemsFromAllDrives':'true'})
+              files=listing.get('files',[])
+              folders.extend(x['id'] for x in files if x.get('mimeType')=='application/vnd.google-apps.folder')
+              candidates=[x for x in files if x.get('mimeType')=='application/pdf' and x.get('capabilities',{}).get('canDownload')]
+              if candidates:
+                  x=candidates[0]; y=anon('/'+x['id'],{'fields':fields,'supportsAllDrives':'true'})
+                  print('LIVE gate comparison:',{k:{'list_present':k in x,'get_present':k in y,'equal':x.get(k)==y.get(k)} for k in ('id','version','md5Checksum','parents','capabilities','trashed')},flush=True)
+                  break
           data=json.loads(get('Root child inventory','',{'q':"'"+root+"' in parents and trashed = false",'fields':'nextPageToken,files(id,mimeType)','pageSize':'100','supportsAllDrives':'true','includeItemsFromAllDrives':'true'}))
           print('Root child count on first page:',len(data.get('files',[])),'next page:',bool(data.get('nextPageToken')))
           list_ok=bool(data.get('files'))
