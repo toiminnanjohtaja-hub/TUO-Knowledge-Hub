@@ -8,6 +8,7 @@ on:
     paths:
       - 'docs/**'
       - 'review/search.py'
+      - 'review/drive_auth.py'
       - 'review/extractor.py'
       - 'review/wordindex.py'
       - 'review/topics.py'
@@ -27,6 +28,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -74,6 +79,7 @@ jobs:
       - name: Read verified Drive passages
         env:
           DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
+          DRIVE_SERVICE_MODE: '1'
         run: |
           /usr/bin/python3 review/search.py
           python3 - <<'PY'

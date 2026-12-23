@@ -5,12 +5,36 @@ from threading import Lock
 from unittest.mock import patch
 SOURCE=Path('review/search.py').read_text(encoding='utf-8')
 TREE=ast.parse(SOURCE)
-NAMES={'RequestBudgetExhausted','RetryExhausted','DriveBlocked','TransferBudgetExhausted','NoRedirect','get','children','walk','eligible_cached','refresh_verified','next_outcome','outcome_due','media_plan','adaptive_budget','adaptive_pacing','metadata_pacing','deny_historical_cache','needs_processing'}
+NAMES={'RequestBudgetExhausted','RetryExhausted','DriveBlocked','TransferBudgetExhausted','NoRedirect','get','public_version_matches','children','walk','eligible_cached','refresh_verified','next_outcome','outcome_due','media_plan','adaptive_budget','adaptive_pacing','metadata_pacing','deny_historical_cache','needs_processing'}
 CODE=compile(ast.Module(body=[node for node in TREE.body if isinstance(node,(ast.FunctionDef,ast.ClassDef)) and node.name in NAMES],type_ignores=[]),'review/search.py','exec')
 class Sync(unittest.TestCase):
     def setUp(self):
-        self.ns=dict(urllib=urllib,re=re,time=time,random=random,json=json,root='root',key='fake-key-only-for-offline-test',limit=20,MAX_MEDIA_REQUESTS=48,remaining_bytes=100000000,lock=Lock(),next_request=0.0,cooldown_until=0.0,blocked=False,metadata_calls=0,media_calls=0,traffic_events=0,media_interval=2.5,metadata_interval=0.55)
+        self.ns=dict(urllib=urllib,re=re,time=time,random=random,json=json,root='root',key='fake-key-only-for-offline-test',drive_media_token='',limit=20,MAX_MEDIA_REQUESTS=48,remaining_bytes=100000000,lock=Lock(),next_request=0.0,cooldown_until=0.0,blocked=False,metadata_calls=0,media_calls=0,traffic_events=0,media_interval=2.5,metadata_interval=0.55)
         exec(CODE,self.ns)
+    def test_public_gate_requires_same_downloadable_version_and_parent(self):
+        f=dict(id='fixture',version='7',md5Checksum='abc',parents=['p'],capabilities={'canDownload':True})
+        self.ns['get']=lambda *args:json.dumps(f).encode()
+        self.assertTrue(self.ns['public_version_matches'](f))
+        for changed in [dict(f,version='8'),dict(f,trashed=True),dict(f,parents=['q']),dict(f,capabilities={'canDownload':False})]:
+            self.ns['get']=lambda *args:json.dumps(changed).encode()
+            self.assertFalse(self.ns['public_version_matches'](f))
+    def test_media_auth_only(self):
+        self.ns['drive_media_token']='fake-short-lived-token'
+        requests=[]
+        class Response(io.BytesIO):
+            def __enter__(self):return self
+            def __exit__(self,*args):self.close()
+        class Opener:
+            def open(self,req,timeout):
+                requests.append(dict(req.header_items()))
+                return Response(b'{}')
+        with patch('urllib.request.build_opener',return_value=Opener()),patch('time.sleep'):
+            self.ns['get'](dict(id='fixture'),dict(fields='id'),True)
+            self.ns['get'](dict(id='fixture'),dict(alt='media'),True)
+        self.assertIn('X-goog-api-key',requests[0])
+        self.assertNotIn('Authorization',requests[0])
+        self.assertEqual(requests[1]['Authorization'],'Bearer fake-short-lived-token')
+        self.assertNotIn('X-goog-api-key',requests[1])
     def test_multi_parent_pagination(self):
         calls=[]
         def get(f,query):
