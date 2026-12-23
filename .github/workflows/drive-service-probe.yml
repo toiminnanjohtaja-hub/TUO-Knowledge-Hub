@@ -14,6 +14,8 @@ jobs:
     steps:
       - name: Verify OIDC and public Drive access without recording content
         shell: bash
+        env:
+          DRIVE_PUBLIC_KEY: ${{ secrets.DRIVE_PUBLIC_KEY }}
         run: |
           python3 - <<'PY'
           import json, os, urllib.request, urllib.parse, urllib.error, sys
@@ -49,19 +51,26 @@ jobs:
           def get(label,path,params=None,maximum=1024*1024):
               return request(label,base+path+('?' + urllib.parse.urlencode(params) if params else ''),auth,maximum=maximum)
           def metadata(label,ident):
-              m=json.loads(get(label,'/'+ident,{'fields':'id,mimeType,trashed,capabilities(canDownload),permissions(type,role)','supportsAllDrives':'true'}))
-              if m.get('trashed') or not any(p.get('type')=='anyone' and p.get('role') in ('reader','commenter','writer') for p in m.get('permissions',[])):
-                  print(label,'public access not verified; no further processing')
+              # Reader metadata can omit permissions. Independently require the
+              # same version to be readable anonymously before authenticated bytes.
+              fields={'fields':'id,version,mimeType,trashed,capabilities(canDownload)','supportsAllDrives':'true'}
+              url=base+'/'+ident+'?'+urllib.parse.urlencode(fields)
+              public=json.loads(request(label+' anonymous gate',url,{'X-Goog-Api-Key':os.environ['DRIVE_PUBLIC_KEY']}))
+              m=json.loads(get(label,'/'+ident,fields))
+              if m.get('trashed') or not m.get('version') or m.get('version')!=public.get('version') or m.get('id')!=public.get('id'):
+                  print(label,'public version gate failed; no further processing')
                   sys.exit(2)
               return m
           metadata('Root public metadata',root)
           data=json.loads(get('Root child inventory','',{'q':"'"+root+"' in parents and trashed = false",'fields':'nextPageToken,files(id,mimeType)','pageSize':'100','supportsAllDrives':'true','includeItemsFromAllDrives':'true'}))
           print('Root child count on first page:',len(data.get('files',[])),'next page:',bool(data.get('nextPageToken')))
-          if not data.get('files'): sys.exit(3)
+          list_ok=bool(data.get('files'))
           m=metadata('Previously verified public PDF metadata',pdf)
           if m.get('mimeType')!='application/pdf' or not m.get('capabilities',{}).get('canDownload'): sys.exit(4)
           auth['Range']='bytes=0-4095'
           raw=get('Bounded public PDF download','/'+pdf,{'alt':'media','supportsAllDrives':'true'},maximum=8*1024*1024)
           if not raw.startswith(b'%PDF-'): sys.exit(5)
-          print('PASS: authenticated public Drive listing and PDF bytes verified. No content published.')
+          print('PASS: authenticated public PDF bytes verified. No content published.')
+          if not list_ok: print('LIST EMPTY: public folder discovery not available to service account'); sys.exit(3)
+          print('PASS: authenticated public Drive listing verified.')
           PY
