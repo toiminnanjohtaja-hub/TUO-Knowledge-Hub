@@ -1,0 +1,17 @@
+import fs from 'node:fs';import vm from 'node:vm';import assert from 'node:assert/strict';
+const base=process.argv[2]||'extension/';
+const ctx={URL,AbortSignal,TextDecoder,fetch,console,risky:/password/i};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(base+'sharepoint-pilot.js','utf8')+'\n'+fs.readFileSync(base+'sharepoint-search.js','utf8'),ctx);
+const cfg={origin:'https://example.sharepoint.com',site:'/sites/TUO-fake',file:'/sites/TUO-fake/Test/TUO-KH-KEINOTEKOINEN-TESTI-20261221.txt'};
+const row=(Title,Path)=>({Cells:[{Key:'Title',Value:Title},{Key:'Path',Value:Path}]});
+const payload={PrimaryQueryResult:{RelevantResults:{Table:{Rows:[row('Testi',cfg.origin+cfg.site+'/Test/a.txt'),row('duplicate',cfg.origin+cfg.site+'/Test/a.txt'),row('external','https://other.sharepoint.com/sites/TUO-fake/a.txt'),row('other',cfg.origin+'/sites/other/a.txt'),row('bad<','https://example.sharepoint.com/sites/TUO-fake/Test/b.txt'),row('no','javascript:alert(1)')]}}}};
+let calls=0;
+const f=async(url,opt)=>{calls++;assert.ok(url.startsWith(cfg.origin+cfg.site+'/_api/search/query?'));assert.equal(opt.credentials,'include');assert.equal(opt.redirect,'error');const p=new URL(url).searchParams;assert.equal(p.get('selectproperties'),"'Title,Path,FileType'");assert.ok(p.get('querytext').includes('Path:"'+cfg.origin+cfg.site+'"'));return new Response(JSON.stringify(payload),{headers:{'content-type':'application/json'}})};
+assert.equal((await ctx.sharePointCandidates('Mitä SharePointissa?',cfg,f)).length,0);
+assert.equal(calls,0);
+let result=await ctx.sharePointCandidates('Hae SharePointista talousarvion aineisto',cfg,f);assert.equal(result.length,1);assert.equal(result[0].title,'Testi');assert.equal(calls,1);
+for(const [status,type] of [[403,'application/json'],[429,'application/json'],[200,'text/html']])await assert.rejects(ctx.sharePointCandidates('talousarvio',cfg,async()=>new Response('{}',{status,headers:{'content-type':type}})));
+assert.ok(!ctx.sharePointTerms('abc" OR Path:*').some(t=>t.includes('"')||t.includes(':')));
+assert.equal(ctx.sharePointTerms('a'.repeat(2001)).length,0);
+console.log('PASS metadata-only search, scope, deduplication, query restrictions, 403/429/login failure, no document upload');

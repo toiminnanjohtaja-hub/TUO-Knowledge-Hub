@@ -1,6 +1,6 @@
 if(typeof importScripts==='function'){
  importScripts('local-key.js');
- try{importScripts('sharepoint-pilot.js','sharepoint-local.js');}catch{/* Optional local-only pilot; Drive remains unchanged. */}
+ try{importScripts('sharepoint-pilot.js','sharepoint-local.js','sharepoint-search.js');}catch{/* Optional local-only pilot; Drive remains unchanged. */}
 }
 const unpack=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
 let privateKey;
@@ -203,6 +203,12 @@ async function build(question){
 }
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
  if(typeof msg?.question!=='string'||!msg.question.trim()||sender.id!==chrome.runtime.id)return false;
+ if(msg.kind==='sharepoint-candidates'){
+  const paths=chrome.runtime.getManifest().content_scripts[0].matches.map(x=>x.slice(0,-1));
+  if(!sender.url||!paths.includes(sender.url.split('/conversation/')[0]))return false;
+  if(typeof sharePointPilotConfig==='undefined'||typeof sharePointCandidates!=='function'){reply(null);return false;}
+  sharePointCandidates(msg.question,sharePointPilotConfig).then(reply,()=>reply(null));return true;
+ }
  if(typeof sharePointPilotConfig!=='undefined'&&typeof isSharePointProbe==='function'&&isSharePointProbe(msg.question)){
   sharePointProbe(msg.question,sharePointPilotConfig).then(reply,()=>reply(null));return true;
  }
