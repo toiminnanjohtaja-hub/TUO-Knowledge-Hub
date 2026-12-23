@@ -27,7 +27,8 @@ function rank(documents,question){
    if(ids.length&&!ids.some(id=>title.has(id)||body.has(id)))continue;
    const bodyScore=lexicalScore(groups,body);
    const titleScore=lexicalScore(groups,title);
-   const score=bodyScore*2+Math.min(4,titleScore*0.2);
+   const focus=lexicalScore(groups.filter(g=>g.focus),body);
+   const score=bodyScore*2+Math.min(4,titleScore*0.2)+(focus?namedDocumentScore(groups,d.title):0);
    if(score>0)hits.push({d,p,score});
   }
  }
@@ -44,7 +45,7 @@ const vocabulary='talousarvio tilinpäätös talousohjesääntö toimintasuunnit
 
 const tokenise=s=>String(s).normalize('NFC').toLowerCase().match(/[a-zåäö0-9]+/g)||[];
 const stop=new Set('mitä mikä mitkä miten missä mistä milloin miksi kuinka kerro anna löydä tietoa tietoja liittyy koskee mukaan sivu sivut linkki linkit lähde lähteet alkuperäislinkki alkuperäislinkit tuon tuo ovat tämä nämä että jolla niiden avulla sekä myös voiko vuoden vuosien vastaa lyhyesti sanotaan sanoo todetaan kertoo kerrotaan mainitaan määrätään linjataan pdf julkinen julkisessa asiakirja asiakirjan asiakirjasta alkuperäinen alkuperäisen toimitettu tiedosto'.split(' '));
-const synonymGroups=['tutorointi tuutorointi tutor tuutori','tietosuoja henkilötiedot tietosuojakäytäntö','tietoturva kyberturvallisuus tietoturvallisuus','jäsenmaksu jäsenyyden jäsenhinta','työhyvinvointi työssäjaksaminen jaksaminen','talousarvio budjetti','tilinpäätös tilikausi','esteettömyys saavutettavuus','yhdenvertaisuus tasa-arvo','opiskelijakortti jäsenkortti','säännöt sääntömuutos sääntö','pöytäkirja kokousmuistio','edustajistovaalit vaalit','perehdytys perehdyttäminen'].map(x=>x.split(' '));
+const synonymGroups=['tutorointi tuutorointi tutor tuutori','tietosuoja henkilötiedot tietosuojakäytäntö','tietoturva kyberturvallisuus tietoturvallisuus','jäsenmaksu jäsenyyden jäsenhinta','henkilöstö työnantaja työhyvinvointi työssäjaksaminen jaksaminen','työhyvinvointi työssäjaksaminen jaksaminen','talousarvio budjetti','tilinpäätös tilikausi','esteettömyys saavutettavuus','yhdenvertaisuus tasa-arvo','opiskelijakortti jäsenkortti','säännöt sääntömuutos sääntö','pöytäkirja kokousmuistio','edustajistovaalit vaalit','perehdytys perehdyttäminen'].map(x=>x.split(' '));
 function sameTerm(a,b){
  if(a===b)return true;
  if(/\d/.test(a+b)||Math.min(a.length,b.length)<5)return false;
