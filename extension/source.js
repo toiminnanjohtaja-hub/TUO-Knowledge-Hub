@@ -1,6 +1,14 @@
 if(typeof importScripts==='function'){
  importScripts('local-key.js');
+ try{importScripts('agent-routes-local.js');}catch{/* Legacy exact-route manifest only. */}
  try{importScripts('sharepoint-pilot.js','sharepoint-local.js','sharepoint-search.js');}catch{/* Optional local-only pilot; Drive remains unchanged. */}
+}
+function configuredAgentRoutes(){
+ if(typeof tuoAgentRoutes!=='undefined')return tuoAgentRoutes;
+ return (chrome.runtime.getManifest().content_scripts?.[0]?.matches||[]).filter(x=>/^https:\/\/copilot\.cloud\.microsoft\/chat\/agent\/T_[^/*?]+\*$/.test(x)).map(x=>x.slice(0,-1));
+}
+function routeAgentIndex(value){
+ try{const u=new URL(value);if(u.origin!=='https://copilot.cloud.microsoft')return -1;return configuredAgentRoutes().indexOf(u.origin+u.pathname.split('/conversation/')[0]);}catch{return -1;}
 }
 const unpack=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
 let privateKey;
@@ -203,9 +211,8 @@ async function build(question){
 }
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
  if(typeof msg?.question!=='string'||!msg.question.trim()||sender.id!==chrome.runtime.id)return false;
+ if(sender.frameId!==0||routeAgentIndex(sender.url)<0)return false;
  if(msg.kind==='sharepoint-candidates'){
-  const paths=chrome.runtime.getManifest().content_scripts[0].matches.map(x=>x.slice(0,-1));
-  if(!sender.url||!paths.includes(sender.url.split('/conversation/')[0]))return false;
   if(typeof sharePointPilotConfig==='undefined'||typeof sharePointCandidates!=='function'){reply(null);return false;}
   sharePointCandidates(msg.question,sharePointPilotConfig).then(reply,()=>reply(null));return true;
  }

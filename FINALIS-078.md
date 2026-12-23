@@ -1,0 +1,10 @@
+# 0.7.8: SPA routing & safe traffic pacing
+
+- Local manifest loads agent-routes-local.js then draft.js on copilot.cloud.microsoft. Exact local four-agent allowlist is enforced in both page and service worker, including top-frame check. No real tenant identifiers are committed. The example config is intentionally empty; missing config is fail-closed for broad match patterns.
+- SPA navigation is checked without reloading or reading other agents' prompts. Pending source suggestions are cleared when the URL changes.
+- A trusted click on a SharePoint suggestion opens the Microsoft source menu and, when its visible native cloud-file menu item is located, the picker. User still selects the file. No cross-origin automation, no automatic private-content transfer, no new billing or privileges.
+- Drive full inventory still runs before publication. Metadata request interval is increased with media pressure (0.55–1.5 s). Existing finite budget, detection, stop and backoff remain. There is no guarantee Google will allow every download; anti-automation and content restrictions must be respected.
+- Tests: synthetic SPA route and picker mock (all four route fixtures), worker gate, existing question-specific synthetic selection, Drive pacing unit test. Browser acceptance and next live production sync are separate; do not call offline tests live acceptance.
+- Microsoft licensing: https://learn.microsoft.com/en-us/Copilot/manage-agents-copilot-chat ; picker: https://learn.microsoft.com/en-us/onedrive/developer/controls/file-pickers/ ; Google quota: https://developers.google.com/workspace/drive/api/guides/quotas ; Chrome scripts: https://developer.chrome.com/docs/extensions/reference/manifest/content-scripts .
+- Rollback: revert this commit and copy the previous extension source and manifest from local backup; reload extension. Never commit local-key.js, sharepoint-local.js, agent-routes-local.js or actual manifest with tenant identifiers.
+- NO-GO for fully automatic tenant-wide SharePoint grounding under Basic license and no-metered billing constraint. Native file attachment remains a per-question user-selected route.

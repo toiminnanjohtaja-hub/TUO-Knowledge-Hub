@@ -1,6 +1,12 @@
-const matches=chrome.runtime.getManifest().content_scripts[0].matches.map(x=>x.slice(0,-1));
+function configuredAgentRoutes(){
+ if(typeof tuoAgentRoutes!=='undefined')return tuoAgentRoutes;
+ return (chrome.runtime.getManifest().content_scripts?.[0]?.matches||[]).filter(x=>/^https:\/\/copilot\.cloud\.microsoft\/chat\/agent\/T_[^/*?]+\*$/.test(x)).map(x=>x.slice(0,-1));
+}
+function routeAgentIndex(value){
+ try{const u=new URL(value);if(u.origin!=='https://copilot.cloud.microsoft')return -1;return configuredAgentRoutes().indexOf(u.origin+u.pathname.split('/conversation/')[0]);}catch{return -1;}
+}
 const agents=['TUO Knowledge Test','HR & Employment Expert','IT & Digitalization Expert','Legal, Governance & Audit'];
-const agentIndex=()=>matches.indexOf(location.origin+location.pathname.split('/conversation/')[0]);
+const agentIndex=()=>routeAgentIndex(location.href);
 const clean=s=>s.replace(/[\u200b\u200c]/g,'').trim();
 const send=()=>document.querySelector('button[aria-label="L\u00e4het\u00e4"],button[aria-label="Send"],button[aria-label="L\u00e4het\u00e4 viesti"],button[data-testid="submit-button"]');
 // A native cloud/file attachment is handled only by Copilot itself. Never copy
@@ -24,6 +30,18 @@ function note(text){
 // picker is opened only by the user's click; Microsoft decides attachment rights.
 let suggestionPanel=null, suggestionSequence=0;
 function clearSuggestions(){suggestionSequence++;suggestionPanel?.remove();suggestionPanel=null;}
+async function openNativePicker(stillValid){
+ const btn=[...document.querySelectorAll('button')].find(x=>['Lisää ja hallitse lähteitä','Add and manage sources'].includes(x.getAttribute('aria-label'))&&x.getClientRects().length);
+ if(!btn||!stillValid())return false;
+ btn.click();
+ for(let i=0;i<12;i++){
+  if(!stillValid())return false;
+  const item=[...document.querySelectorAll('[role="menuitem"],button')].find(x=>x.getClientRects().length&&['Liitä pilvitiedostoja','Attach cloud files'].includes((x.getAttribute('aria-label')||x.innerText||'').trim()));
+  if(item&&!item.disabled&&item.getAttribute('aria-disabled')!=='true'){item.click();return true;}
+  await new Promise(resolve=>setTimeout(resolve,100));
+ }
+ return false;
+}
 function showSharePointSuggestions(rows,box,q,url){
  clearSuggestions();
  if(!Array.isArray(rows))rows=[];
@@ -41,9 +59,10 @@ function showSharePointSuggestions(rows,box,q,url){
   const pick=document.createElement('button');pick.type='button';pick.textContent='Liitä Copilotissa';pick.addEventListener('click',async e=>{
    if(!e.isTrusted||location.href!==url||!box.isConnected||clean(box.innerText)!==q)return clearSuggestions();
    let copied=false;try{await navigator.clipboard.writeText(row.title);copied=true;}catch{}
-   const btn=[...document.querySelectorAll('button')].find(x=>['Lisää ja hallitse lähteitä','Add and manage sources'].includes(x.getAttribute('aria-label'))&&x.getClientRects().length);
-   if(btn)btn.click();
-   note((copied?'Tiedoston nimi kopioitu. ':'')+'Valitse Liitä pilvitiedostoja, hae tiedoston nimi ja valitse tiedosto.');
+   const valid=()=>agentIndex()>=0&&location.href===url&&box.isConnected&&clean(box.innerText)===q;
+   const opened=await openNativePicker(valid);
+   if(!valid())return clearSuggestions();
+   note((copied?'Tiedoston nimi kopioitu. ':'')+(opened?'Hae ja valitse tiedosto Microsoftin valitsimessa.':'Valitse Liitä pilvitiedostoja, hae tiedoston nimi ja valitse tiedosto.'));
   });line.append(pick);panel.append(line);
  }
  const proceed=document.createElement('button');proceed.type='button';proceed.textContent='Jatka ilman SharePointia';proceed.addEventListener('click',e=>{if(!e.isTrusted||location.href!==url||!box.isConnected||clean(box.innerText)!==q)return clearSuggestions();clearSuggestions();const b=send();if(b&&!b.disabled)b.click();});panel.append(proceed);
@@ -64,6 +83,7 @@ async function intercept(e){
  const idx=agentIndex();
  if(!agents[idx]||!e.isTrusted||e.defaultPrevented)return;
  const box=document.querySelector('[contenteditable="true"][aria-label*="'+agents[idx]+'"]');
+ if(box&&hasNativeAttachment(box))clearSuggestions();
  if(!box||hasNativeAttachment(box))return;
  if(e.type==='keydown'){
   if(e.key!=='Enter'||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||!box.contains(e.target))return;
@@ -116,3 +136,6 @@ async function intercept(e){
 for(const type of ['keydown','click'])window.addEventListener(type,intercept,true);
 window.addEventListener('input',e=>{if(suggestionPanel&&!suggestionPanel.contains(e.target))clearSuggestions();},true);
 window.addEventListener('popstate',clearSuggestions);
+// SPA navigation can change URL without loading a new document.
+let lastRoute=location.href;
+setInterval(()=>{if(location.href!==lastRoute){lastRoute=location.href;clearSuggestions();}},500);

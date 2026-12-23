@@ -7,6 +7,7 @@ MAX_REQUESTS=800
 MAX_MEDIA_REQUESTS=48
 traffic_events=0
 media_interval=2.5
+metadata_interval=0.55
 limit=MAX_REQUESTS
 MAX_BYTES=512*1024*1024
 remaining_bytes=MAX_BYTES
@@ -43,7 +44,7 @@ def get(f,query,media=False,export=False,media_budget=None):
             if downloading:media_calls+=1
             else:metadata_calls+=1
             start=max(time.monotonic(),next_request,cooldown_until)
-            next_request=start+(media_interval if downloading else 0.55)
+            next_request=start+(media_interval if downloading else metadata_interval)
         time.sleep(max(0,start-time.monotonic()))
         with lock:
             if blocked:raise DriveBlocked()
@@ -155,6 +156,10 @@ def adaptive_pacing(previous,now):
     if previous.get('new_content',0)>0:return max(2.5,old-0.5)
     return old
 
+def metadata_pacing(media):
+    # Full permission inventory is still required; spread calls rather than skip them.
+    return max(0.55,min(1.5,media/5))
+
 def deny_historical_cache(outcome):
     status=outcome.get('status','')
     # A previous definitive denial/screening must not be undone by stale artifacts.
@@ -246,7 +251,7 @@ from topics import classify,terms
 from wordindex import batch
 seal=batch()
 def main():
-    global MAX_MEDIA_REQUESTS,media_interval
+    global MAX_MEDIA_REQUESTS,media_interval,metadata_interval
     files=walk()
     groups={}
     counts=Counter()
@@ -290,6 +295,7 @@ def main():
     except Exception:print('No usable prior topic index')
     MAX_MEDIA_REQUESTS=adaptive_budget(previous_run,now)
     media_interval=adaptive_pacing(previous_run,now)
+    metadata_interval=metadata_pacing(media_interval)
     live_outcomes=set(outcomes)
     blocked_recovery={k for k,v in outcomes.items() if deny_historical_cache(v)}
     # Recent successful artifacts recover a transiently degraded index. Every cached
@@ -417,8 +423,8 @@ def main():
     # One publication identity for the bank, topics and health, even if serialization is slow.
     global publication_checked
     publication_checked=int(time.time())
-    run=dict(checked=publication_checked,media_budget=MAX_MEDIA_REQUESTS,media_interval=media_interval,media_requests=media_calls,blocked=blocked,traffic_events=traffic_events,new_content=sum(bool(v.get('content')) for v in sealed.values())-previous_content)
-    health=dict(checked=publication_checked,inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=MAX_REQUESTS-limit,metadata_requests=metadata_calls,media_requests=media_calls,media_budget=MAX_MEDIA_REQUESTS,media_interval=media_interval,traffic_events=traffic_events,new_content=run['new_content'],download_bytes=MAX_BYTES-remaining_bytes,blocked=blocked,encrypted_pages_known=sum(v.get('page_count',0) for v in sealed.values()),encrypted_chunks_known=sum(v.get('chunk_count',0) for v in sealed.values()),diagnostic_counts=dict(Counter(v['status'] for v in diagnostics.values())),reviewed_sources=len({d['source'] for d in docs}),reviewed_passages=sum(len(d['passages']) for d in {d['source']:d for d in docs}.values()),
+    run=dict(checked=publication_checked,media_budget=MAX_MEDIA_REQUESTS,media_interval=media_interval,metadata_interval=metadata_interval,media_requests=media_calls,blocked=blocked,traffic_events=traffic_events,new_content=sum(bool(v.get('content')) for v in sealed.values())-previous_content)
+    health=dict(checked=publication_checked,inventory=len(files),indexed=len(set(topics)|{known[k]['id'] for k in sealed if k in known}),content=sum(bool(v.get('content')) for v in sealed.values()),pages=sum(len(v['hits']) for v in topics.values()),counts=dict(counts),requests=MAX_REQUESTS-limit,metadata_requests=metadata_calls,media_requests=media_calls,media_budget=MAX_MEDIA_REQUESTS,media_interval=media_interval,metadata_interval=metadata_interval,traffic_events=traffic_events,new_content=run['new_content'],download_bytes=MAX_BYTES-remaining_bytes,blocked=blocked,encrypted_pages_known=sum(v.get('page_count',0) for v in sealed.values()),encrypted_chunks_known=sum(v.get('chunk_count',0) for v in sealed.values()),diagnostic_counts=dict(Counter(v['status'] for v in diagnostics.values())),reviewed_sources=len({d['source'] for d in docs}),reviewed_passages=sum(len(d['passages']) for d in {d['source']:d for d in docs}.values()),
         pending_content=sum(1 for g in groups for f in g if not sealed.get(opaque(f['id']),{}).get('content')),
         eligible_inventory=sum(map(len,groups)),content_coverage_pct=round(100*sum(bool(v.get('content')) for v in sealed.values())/len(files),2))
     with open(os.path.join(outdir,'health.json'),'w') as stream:json.dump(health,stream,separators=(',',':'))
