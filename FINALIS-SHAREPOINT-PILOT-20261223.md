@@ -11,3 +11,8 @@ Microsoft official references:
 - https://developer.chrome.com/docs/extensions/reference/manifest/content-scripts
 
 GO: no. Full SharePoint automatic private-file selection/attachment is not implemented. Do not circumvent cross-origin, user-selection, sensitivity label or DLP restrictions. 0.7.6 remains recoverable from the parent commit; no new permissions. Drive sync remains independent.
+
+## Live acceptance – 23.12.2026 (0.7.7)
+All four agents tested in local Chrome by directly loading their agent URLs. Metadata-only lookup of the existing synthetic file returned its exact name and original SharePoint URL in every agent, without submitting the question. Native Microsoft attachment and subsequent content question returned the exact synthetic marker KUPARI-68427 and value 31976 in all four agents. HR and TUO Knowledge Test also exercised the extension's attachment-menu button. IT and Legal native attachment were tested separately. No production private file was attached. No new permissions or paid subscription. Single-page navigation from Copilot home may leave the extension inactive; direct page load is the verified workaround. A suggestion panel may remain until navigation after an attachment is submitted. The browser test did not automate file selection inside the native picker. Whole-site content integration remains NO-GO.
+
+Latest live Drive health: 1668 inventory, 715 indexed, 614 content, 1051 eligible pending, 5023 encrypted chunks, 36.81% content coverage. Last run still had one HTML automatedQueries rejection and stopped further media requests. Auto sync remains unchanged.
