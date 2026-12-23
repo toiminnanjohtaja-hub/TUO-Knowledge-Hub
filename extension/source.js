@@ -60,6 +60,7 @@ function queryTerms(q){
  return base.map(w=>{
   const g=[w,...new Set(synonymGroups.filter(g=>g.some(x=>sameTerm(x,w))).flat())];
   g.weight=/^\d{4}$/.test(w)?0.35:focus.size?(focus.has(w)?2:0.65):1;
+  g.focus=focus.has(w)&&!/^\d{4}$/.test(w);
   return g;
  });
 }
@@ -79,16 +80,31 @@ function passageGroups(groups,title){
  const words=new Set(tokenise(title));
  return groups.map(g=>Object.assign([...g],{weight:(g.weight??1)*([...words].some(w=>sameTerm(w,g[0]))?0.35:1)}));
 }
+function namedDocumentScore(groups,title){
+ const focus=groups.filter(g=>g.focus);
+ if(!focus.length)return 0;
+ const words=new Set(tokenise(title));
+ const named=groups.filter(g=>!g.focus&&!/^\d{4}$/.test(g[0])&&[...words].some(w=>sameTerm(w,g[0])));
+ const years=groups.filter(g=>/^\d{4}$/.test(g[0]));
+ const matches=years.filter(g=>words.has(g[0])).length;
+ // A matched document type alone is ambiguous; require a date or two title terms.
+ if(!named.length||(!matches&&named.length<2))return 0;
+ if(years.length&&matches!==years.length)return 0;
+ return 25+8*named.length+4*matches;
+}
 function selectPassages(payload,groups,record){
  if(!payload||typeof payload.title!=='string'||payload.title.length>220||risky.test(payload.title)||!payload.pages||typeof payload.pages!=='object')return [];
  const hits=[];
  const specific=passageGroups(groups,payload.title);
+ const named=namedDocumentScore(groups,payload.title);
  for(const [page,chunks] of Object.entries(payload.pages)){
   if(!/^[1-9]\d{0,3}$/.test(page)||!Array.isArray(chunks))continue;
   for(const text of chunks){
    if(typeof text!=='string'||text.length>1600||risky.test(text)||/[\x00-\x1f]/.test(text))continue;
-   const body=lexicalScore(specific,new Set(tokenise(text)));
-   if(body)hits.push({text,page,score:body+Math.min(4,lexicalScore(groups,new Set(tokenise(payload.title)))*0.2)});
+   const tokens=new Set(tokenise(text));
+   const body=lexicalScore(specific,tokens);
+   const focus=lexicalScore(groups.filter(g=>g.focus),tokens);
+   if(body)hits.push({text,page,score:body+Math.min(4,lexicalScore(groups,new Set(tokenise(payload.title)))*0.2)+(focus?named:0)});
   }
  }
  return hits.sort((a,b)=>b.score-a.score).slice(0,4).map(h=>({...h,title:payload.title,modified:payload.modified,record}));

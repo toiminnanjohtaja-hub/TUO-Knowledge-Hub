@@ -73,3 +73,16 @@ console.log('PASS multiple relevant passages per source, duplicate copies suppre
 const shortFocus=selectPassages(fixture,queryTerms('Mitä poliittinen ohjelma sanoo teknologiasta ja opetusmuodoista?'),{});
 assert.equal(shortFocus[0].page,'2');
 console.log('PASS shorter natural Finnish query');
+
+
+const namedQuery='Mit\u00e4 kuvitteellisessa strategiassa 2024-2028 sanotaan henkil\u00f6st\u00f6st\u00e4? Anna alkuper\u00e4inen l\u00e4hde ja sivu.';
+const strategyId='namedstrategy0001',minutesId='namedminutes00001';
+const strategy={title:'Strategia 2024-2028.pdf',pages:{'3':['Henkil\u00f6st\u00f6n jatkuva osaamisen kehitt\u00e4minen on tavoite.'],'7':['Strategia 2024-2028. Mittarit.']}};
+const minutes={title:'P\u00f6yt\u00e4kirja 2024-2028',pages:{'4':['Henkil\u00f6st\u00f6st\u00e4 keskusteltiin. Henkil\u00f6st\u00f6asiat ja henkil\u00f6st\u00f6']}};
+for(const [id,p] of [[strategyId,strategy],[minutesId,minutes]]){
+ records[id]={v:'1',ts:stamp,pdf:true,status:'readable',hits:{},words:await seal(Object.fromEntries(Object.entries(p.pages).map(([k,v])=>[k,v.join(' ').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ')])),id+':1'),content:await seal(p,id+':1:content')};
+}
+const namedResult=await build(namedQuery);
+assert.ok(namedResult.includes('PDF-sivu 3')&&namedResult.includes('jatkuva osaamisen'));
+assert.ok(namedResult.indexOf('jatkuva osaamisen')<namedResult.indexOf('keskusteltiin')||!namedResult.includes('keskusteltiin'));
+console.log('PASS named strategy and date focus outranks unrelated minutes');
