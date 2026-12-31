@@ -5,7 +5,7 @@ from threading import Lock
 from unittest.mock import patch
 SOURCE=Path('review/search.py').read_text(encoding='utf-8')
 TREE=ast.parse(SOURCE)
-NAMES={'RequestBudgetExhausted','RetryExhausted','DriveBlocked','TransferBudgetExhausted','NoRedirect','get','public_version_matches','children','walk','eligible_cached','refresh_verified','next_outcome','outcome_due','media_plan','adaptive_budget','adaptive_pacing','metadata_pacing','deny_historical_cache','needs_processing'}
+NAMES={'RequestBudgetExhausted','RetryExhausted','DriveBlocked','TransferBudgetExhausted','NoRedirect','get','public_version_matches','children','walk','eligible_cached','refresh_verified','next_outcome','outcome_due','media_plan','adaptive_budget','adaptive_pacing','metadata_pacing','deny_historical_cache','needs_processing','coverage_priority'}
 CODE=compile(ast.Module(body=[node for node in TREE.body if isinstance(node,(ast.FunctionDef,ast.ClassDef)) and node.name in NAMES],type_ignores=[]),'review/search.py','exec')
 class Sync(unittest.TestCase):
     def setUp(self):
@@ -145,6 +145,21 @@ class Sync(unittest.TestCase):
         self.assertEqual(sum(x.startswith('i') for x in mixed),10)
         self.assertEqual(mixed[0],'approved')
         self.assertEqual(plan(a,d,im,1),a)
+    def test_coverage_priority_first_visits_before_partial_retries(self):
+        priority=self.ns['coverage_priority']
+        f=dict(version='7')
+        partial=dict(v='7',content=['opaque'],status='partial')
+        self.assertEqual(priority(None,None,f),(0,0))
+        self.assertEqual(priority(None,dict(v='6',next=500),f),(0,0))
+        self.assertEqual(priority(None,dict(v='7',status='restricted',next=500),f),(0,0))
+        self.assertLess(priority(None,dict(v='7',status='empty',next=100),f),priority(partial,dict(v='7',status='partial',next=1),f))
+    def test_recovery_budget_balances_document_and_image_gaps(self):
+        plan=self.ns['media_plan']
+        a=['approved'];d=['d'+str(i) for i in range(60)];im=['i'+str(i) for i in range(60)]
+        mixed=plan(a,d,im,24)
+        self.assertEqual(len(mixed),24)
+        self.assertEqual(sum(x.startswith('i') for x in mixed),6)
+        self.assertEqual(len(plan(a,[],im,24)),24)
     def test_permanent_permission_backoff(self):
         f=dict(version='7')
         next_outcome=self.ns['next_outcome']
