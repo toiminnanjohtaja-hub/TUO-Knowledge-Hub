@@ -49,7 +49,7 @@ function showSharePointSuggestions(rows,box,q,url){
  panel.setAttribute('aria-label','TUO SharePoint -lähde-ehdotukset');
  panel.style.cssText='position:fixed;right:1rem;bottom:7rem;max-width:min(420px,90vw);max-height:50vh;overflow:auto;background:white;color:#222;border:1px solid #999;border-radius:8px;padding:12px;z-index:2147483647;box-shadow:0 4px 16px #0003';
  const title=document.createElement('strong');title.textContent='SharePoint – ehdotetut tiedostot';panel.append(title);
- const desc=document.createElement('p');desc.textContent='Lähde-ehdotukset, ei vielä sisältöä. Valitse pilvitiedosto Copilotin omassa valitsimessa. Viestiä ei lähetetä automaattisesti.';panel.append(desc);
+ const desc=document.createElement('p');desc.textContent='Lähde-ehdotukset, ei vielä sisältöä. Valitse ehdotus: täsmällinen tiedosto pyritään liittämään Microsoftin omassa valitsimessa. Jos tunnistus ei onnistu, valitse tiedosto käsin. Viestiä ei lähetetä automaattisesti.';panel.append(desc);
  if(!rows.length){const empty=document.createElement('p');empty.textContent='Ei osumia tai hakuyhteys ei ole käytettävissä. Voit jatkaa ilman SharePointia.';panel.append(empty);}
  for(const row of rows){
   if(typeof row.title!=='string'||typeof row.url!=='string')continue;
@@ -63,7 +63,7 @@ function showSharePointSuggestions(rows,box,q,url){
    const valid=()=>agentIndex()>=0&&location.href===url&&box.isConnected&&clean(box.innerText)===q;
    const opened=await openNativePicker(valid);
    if(!valid())return clearSuggestions();
-   note((copied?'Tiedoston nimi kopioitu. ':'')+(opened?(armed?'Tarkista valitsimeen esitäytetty nimi, hae ja valitse tiedosto.':'Hae ja valitse tiedosto Microsoftin valitsimessa.'):'Valitse Liitä pilvitiedostoja, hae tiedoston nimi ja valitse tiedosto.'));
+   note((copied?'Tiedoston nimi kopioitu. ':'')+(opened?(armed?'Tarkista liite tai täydennä valinta Microsoftin valitsimessa.':'Hae ja valitse tiedosto Microsoftin valitsimessa.'):'Valitse Liitä pilvitiedostoja, hae tiedoston nimi ja valitse tiedosto.'));
   });line.append(pick);panel.append(line);
  }
  const proceed=document.createElement('button');proceed.type='button';proceed.textContent='Jatka ilman SharePointia';proceed.addEventListener('click',e=>{if(!e.isTrusted||location.href!==url||!box.isConnected||clean(box.innerText)!==q)return clearSuggestions();clearSuggestions();const b=send();if(b&&!b.disabled)b.click();});panel.append(proceed);
