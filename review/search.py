@@ -182,10 +182,20 @@ def needs_processing(record,previous,f,now):
     # Do not download unchanged complete content just because extraction is old.
     return outcome_due(f,previous,now) and (not record or not record.get('content') or record.get('status')=='partial')
 
+def coverage_priority(record,previous,f):
+    # First visit new versions and migrate old false restriction outcomes.
+    # An unchanged partial record is useful already; retry it after gaps.
+    if not previous or previous.get('v')!=f.get('version') or previous.get('status')=='restricted':
+        return (0,0)
+    if not record or not record.get('content'):
+        return (1,previous.get('next',0))
+    return (2,previous.get('next',0))
+
 def media_plan(approved,docs_due,images_due,budget):
-    # Reserve capacity for images without wasting unused slots on either pool.
+    # Maintain progress on images without spending nearly half a small
+    # recovery budget on OCR while unprocessed document gaps remain.
     remaining_slots=max(0,budget-len(approved))
-    image_reserve=min(10,len(images_due),remaining_slots)
+    image_reserve=min(10,len(images_due),remaining_slots,max(1,budget//4))
     doc_slots=min(len(docs_due),remaining_slots-image_reserve)
     image_slots=min(len(images_due),remaining_slots-doc_slots)
     return approved+docs_due[:doc_slots]+images_due[:image_slots]
@@ -413,7 +423,7 @@ def main():
     def priority(g):
         # New or changed eligible files first. Retry previously skipped material
         # fairly, with documents prioritized over pictures.
-        return (not any(x.get('name','').startswith('KEINOTEKOINEN FINALIS') for x in g),g[0]['mimeType'] in IMAGES,min(outcomes.get(opaque(f['id']),{}).get('next',0) for f in g))
+        return min(coverage_priority(sealed.get(opaque(f['id'])),outcomes.get(opaque(f['id'])),f) for f in g if needs_processing(sealed.get(opaque(f['id'])),outcomes.get(opaque(f['id'])),f,now))
     # Exact-version reviewed records have already been checked against the current inventory.
     # Spend scarce media capacity only on changed, missing or due records.
     pending_approved=[]
