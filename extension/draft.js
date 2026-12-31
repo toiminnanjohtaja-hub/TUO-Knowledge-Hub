@@ -58,11 +58,12 @@ function showSharePointSuggestions(rows,box,q,url){
   const a=document.createElement('a');a.textContent='Avaa';a.href=safe.href;a.target='_blank';a.rel='noopener noreferrer';line.append(a);
   const pick=document.createElement('button');pick.type='button';pick.textContent='Liitä Copilotissa';pick.addEventListener('click',async e=>{
    if(!e.isTrusted||location.href!==url||!box.isConnected||clean(box.innerText)!==q)return clearSuggestions();
-   let copied=false;try{await navigator.clipboard.writeText(row.title);copied=true;}catch{}
+   let armed=false;try{armed=await chrome.runtime.sendMessage({kind:'picker-arm',url:safe.href});}catch{}
+   let copied=false;try{await navigator.clipboard.writeText(decodeURIComponent(safe.pathname.split('/').pop()));copied=true;}catch{}
    const valid=()=>agentIndex()>=0&&location.href===url&&box.isConnected&&clean(box.innerText)===q;
    const opened=await openNativePicker(valid);
    if(!valid())return clearSuggestions();
-   note((copied?'Tiedoston nimi kopioitu. ':'')+(opened?'Hae ja valitse tiedosto Microsoftin valitsimessa.':'Valitse Liitä pilvitiedostoja, hae tiedoston nimi ja valitse tiedosto.'));
+   note((copied?'Tiedoston nimi kopioitu. ':'')+(opened?(armed?'Tarkista valitsimeen esitäytetty nimi, hae ja valitse tiedosto.':'Hae ja valitse tiedosto Microsoftin valitsimessa.'):'Valitse Liitä pilvitiedostoja, hae tiedoston nimi ja valitse tiedosto.'));
   });line.append(pick);panel.append(line);
  }
  const proceed=document.createElement('button');proceed.type='button';proceed.textContent='Jatka ilman SharePointia';proceed.addEventListener('click',e=>{if(!e.isTrusted||location.href!==url||!box.isConnected||clean(box.innerText)!==q)return clearSuggestions();clearSuggestions();const b=send();if(b&&!b.disabled)b.click();});panel.append(proceed);
