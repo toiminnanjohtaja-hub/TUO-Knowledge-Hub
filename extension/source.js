@@ -12,7 +12,7 @@ function pickerCandidate(url,config){
   if(u.origin!==origin||u.username||u.password||u.search||u.hash||!p.toLowerCase().startsWith(site.toLowerCase()+'/'))return null;
   const name=decodeURIComponent(u.pathname.split('/').pop());
   if(!name||name.length>255||/[\x00-\x1f<>/\\]/.test(name)||!name.includes('.'))return null;
-  return {name,pickerOrigin:origin.replace('.sharepoint.com','-my.sharepoint.com')};
+  return {name,url:u.href,pickerOrigin:origin.replace('.sharepoint.com','-my.sharepoint.com')};
  }catch{return null;}
 }
 function pickerFrame(url,expected){
@@ -36,7 +36,7 @@ function pickerClaim(tabId,tabUrl,frameUrl,now=Date.now()){
  if(pending.expires<now||pending.tabUrl!==tabUrl||routeAgentIndex(tabUrl)<0){pickerPending.delete(tabId);return null;}
  if(!pickerFrame(frameUrl,pending.pickerOrigin))return null;
  pickerPending.delete(tabId);
- return {name:pending.name};
+ return {name:pending.name,url:pending.url};
 }
 
 function configuredAgentRoutes(){
