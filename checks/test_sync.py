@@ -12,12 +12,37 @@ class Sync(unittest.TestCase):
         self.ns=dict(urllib=urllib,re=re,time=time,random=random,json=json,root='root',key='fake-key-only-for-offline-test',drive_media_token='',limit=20,MAX_MEDIA_REQUESTS=48,remaining_bytes=100000000,lock=Lock(),next_request=0.0,cooldown_until=0.0,blocked=False,metadata_calls=0,media_calls=0,traffic_events=0,media_interval=2.5,metadata_interval=0.55)
         exec(CODE,self.ns)
     def test_public_gate_requires_same_downloadable_version_and_parent(self):
-        f=dict(id='fixture',version='7',md5Checksum='abc',parents=['p'],capabilities={'canDownload':True})
+        f=dict(id='fixture',version='7',md5Checksum='abc',parents=['p'],trashed=False,capabilities={'canDownload':True})
         self.ns['get']=lambda *args:json.dumps(f).encode()
         self.assertTrue(self.ns['public_version_matches'](f))
         for changed in [dict(f,version='8'),dict(f,trashed=True),dict(f,parents=['q']),dict(f,capabilities={'canDownload':False})]:
             self.ns['get']=lambda *args:json.dumps(changed).encode()
             self.assertFalse(self.ns['public_version_matches'](f))
+    def test_missing_parent_requires_fresh_anonymous_listing(self):
+        f=dict(id='fixture',version='7',md5Checksum='abc',parents=['p'],trashed=False,capabilities={'canDownload':True},_inventoryParent={'id':'p'})
+        fresh={k:v for k,v in f.items() if k not in ('parents','_inventoryParent')}
+        self.ns['get']=lambda *args:json.dumps(fresh).encode()
+        calls=[]
+        def children(batch):
+            calls.append(batch)
+            return [f]
+        self.ns['children']=children
+        self.assertTrue(self.ns['public_version_matches'](f))
+        self.assertEqual(calls,[[{'id':'p'}]])
+        for rows in [[],[dict(f,version='8')],[dict(f,md5Checksum='bad')],[dict(f,capabilities={'canDownload':False})],[dict(f,parents=['q'])]]:
+            self.ns['children']=lambda batch:rows
+            self.assertFalse(self.ns['public_version_matches'](f))
+        self.ns['children']=children
+        self.assertFalse(self.ns['public_version_matches']({k:v for k,v in f.items() if k!='_inventoryParent'}))
+        self.ns['get']=lambda *args:json.dumps(dict(fresh,parents=['q'])).encode()
+        self.assertFalse(self.ns['public_version_matches'](f))
+        self.assertEqual(len(calls),1)
+    def test_old_restricted_outcome_is_retried_only_when_publicly_downloadable(self):
+        f=dict(version='7',capabilities={'canDownload':True})
+        prior=dict(v='7',status='restricted',next=500)
+        self.assertTrue(self.ns['outcome_due'](f,prior,100))
+        self.assertFalse(self.ns['outcome_due'](dict(f,capabilities={'canDownload':False}),prior,100))
+        self.assertFalse(self.ns['outcome_due'](f,dict(prior,status='public-gate-rejected'),100))
     def test_media_auth_only(self):
         self.ns['drive_media_token']='fake-short-lived-token'
         requests=[]

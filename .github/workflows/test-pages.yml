@@ -225,6 +225,8 @@ jobs:
           if abs(time.time()-health['checked'])>3600 or health['inventory']<=0 or health['indexed']<=0:
               raise SystemExit('Published sync health is absent or stale')
           print('Verified actual sync state, indexed=',health['indexed'],'encrypted content=',health['content'],'metadata requests=',health.get('metadata_requests'),'media requests=',health.get('media_requests'))
+          if health.get('planned_media_groups',0)>0 and health.get('media_requests',0)==0:
+              raise SystemExit('Planned Drive work made zero media requests; investigate public gate and budgets')
           if health.get('blocked') or any(k.startswith(('http-403-html','http-403-rateLimitExceeded','http-403-userRateLimitExceeded','http-429','http-5')) or k=='drive-circuit-open' for k in health['counts']):
               raise SystemExit('Drive download failures require investigation; healthy records were retained')
           held=sum(v for k,v in health['counts'].items() if k.startswith(('http-403','http-404','http-401')))
