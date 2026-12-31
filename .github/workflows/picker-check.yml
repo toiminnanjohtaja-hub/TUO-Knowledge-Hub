@@ -1,0 +1,20 @@
+name: Native picker synthetic regression
+on:
+  pull_request:
+    paths:
+      - 'extension/**'
+      - '.github/workflows/picker-check.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          node extension/picker-test.mjs
+          node extension/spa-test.mjs
+          node extension/finalis-test.mjs
