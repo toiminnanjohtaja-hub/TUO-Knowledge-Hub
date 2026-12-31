@@ -1,7 +1,8 @@
 name: Publish verified excerpts and synthetic test
 on:
   schedule:
-    - cron: '51 2,8,14,20 * * *'
+    # Five bounded, non-overlapping runs: at most 4,000 scheduled API calls/day.
+    - cron: '51 0,5,10,15,20 * * *'
   workflow_dispatch:
   push:
     branches: [main]
