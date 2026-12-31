@@ -21,6 +21,7 @@ jobs:
       - name: Offline SPA, picker and Drive pacing regression
         run: |
           node extension/spa-test.mjs
+          node extension/finalis-test.mjs
           python3 -m unittest discover -s checks -p test_sync.py
       - run: |
           node --input-type=module <<'JS'
@@ -44,9 +45,28 @@ jobs:
           }
           assert.equal(await build('xyzzyqwerty'),'');
           assert.equal(await build('Mikä on testikoodin ZEBRAKIVI987 arvo?'),'');
-          const tips=await build('Talousarvio tilinpäätös');
-          assert.ok(tips.includes('AIHEOSUMAT')&&tips.includes('drive.google.com/file/d/'));
-          console.log('TEST RESULT topic references',tips.split('drive.google.com/file/d/').length-1);
+          // The production index is encrypted; CI intentionally has no local private key.
+          // Validate actual publication coherence and encrypted record shape, not plaintext hints.
+          const base='https://toiminnanjohtaja-hub.github.io/TUO-Knowledge-Hub/';
+          const [bank,health,index]=await Promise.all(['bank.json','health.json','topics.json'].map(async name=>{
+            const res=await fetch(base+name,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000)});
+            assert.ok(res.ok,'Cannot fetch '+name);
+            return res.json();
+          }));
+          assert.equal(index.checked,bank.checked,'Index and reviewed bank publication differ');
+          assert.equal(health.checked,bank.checked,'Health and bank publication differ');
+          assert.ok(Math.abs(Date.now()/1000-health.checked)<43200,'Stale publication');
+          assert.ok(health.inventory>0 && health.content>0,'Missing encrypted production content');
+          const sealed=Object.entries(index.sealedRecords||{});
+          const validCipher=x=>Array.isArray(x)&&x.length===3&&x.every(y=>typeof y==='string'&&y.length>0&&/^[A-Za-z0-9+/]+={0,2}$/.test(y));
+          for(const [id,d] of sealed){
+            assert.ok(/^[a-f0-9]{64}$/.test(id)&&d.opaque===true&&/^\d+$/.test(d.v),'Invalid opaque record');
+            assert.ok(validCipher(d.words),'Invalid encrypted word index');
+            if(d.content)assert.ok(validCipher(d.content),'Invalid encrypted content');
+          }
+          assert.equal(sealed.filter(([,d])=>d.content).length,health.content,'Published encrypted content count differs from health');
+          console.log('TEST RESULT encrypted publication structure',sealed.length,'content',health.content,'inventory',health.inventory);
+          console.log('Local decryption and real-agent acceptance remain separate gates; no private key in CI.');
           const docs=Array.from({length:1700},(_,i)=>({source:'https://drive.google.com/file/d/exampletest'+i+'/view',title:'Testi',revision:'1',passages:[{text:i===1699?'Harvinainen osuma':'Muu teksti',page:1}]}));
           context.fetch=async()=>Response.json({checked:Math.floor(Date.now()/1000),documents:docs});
           const last=await build('harvinainen');
