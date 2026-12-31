@@ -3,6 +3,42 @@ if(typeof importScripts==='function'){
  try{importScripts('agent-routes-local.js');}catch{/* Legacy exact-route manifest only. */}
  try{importScripts('sharepoint-pilot.js','sharepoint-local.js','sharepoint-search.js');}catch{/* Optional local-only pilot; Drive remains unchanged. */}
 }
+/* Local-only, single-use, short-lived native picker handoff. No files read. */
+const pickerPending=new Map();
+function pickerCandidate(url,config){
+ try{
+  const {origin,site}=getProbeConfig(config),u=new URL(url);
+  const p=decodeURIComponent(u.pathname);
+  if(u.origin!==origin||u.username||u.password||u.search||u.hash||!p.toLowerCase().startsWith(site.toLowerCase()+'/'))return null;
+  const name=decodeURIComponent(u.pathname.split('/').pop());
+  if(!name||name.length>255||/[\x00-\x1f<>/\\]/.test(name)||!name.includes('.'))return null;
+  return {name,pickerOrigin:origin.replace('.sharepoint.com','-my.sharepoint.com')};
+ }catch{return null;}
+}
+function pickerFrame(url,expected){
+ try{
+  const u=new URL(url),p=u.searchParams;
+  if(u.origin!==expected||u.pathname.toLowerCase()!=='/_layouts/15/filepicker.aspx'||u.username||u.password||u.hash||p.get('app')!=='M365Chat'||p.get('scenario')!=='AttachCloudFilesInCIQ')return false;
+  const config=JSON.parse(p.get('filePicker')||'null');
+  return config?.messaging?.origin==='https://copilot.cloud.microsoft';
+ }catch{return false;}
+}
+function pickerArm(tabId,tabUrl,url,config,now=Date.now()){
+ const c=pickerCandidate(url,config);
+ pickerPending.delete(tabId);
+ if(!c||routeAgentIndex(tabUrl)<0)return false;
+ pickerPending.set(tabId,{...c,tabUrl,expires:now+45000});
+ return true;
+}
+function pickerClaim(tabId,tabUrl,frameUrl,now=Date.now()){
+ const pending=pickerPending.get(tabId);
+ if(!pending)return null;
+ if(pending.expires<now||pending.tabUrl!==tabUrl||routeAgentIndex(tabUrl)<0){pickerPending.delete(tabId);return null;}
+ if(!pickerFrame(frameUrl,pending.pickerOrigin))return null;
+ pickerPending.delete(tabId);
+ return {name:pending.name};
+}
+
 function configuredAgentRoutes(){
  if(typeof tuoAgentRoutes!=='undefined')return tuoAgentRoutes;
  return (chrome.runtime.getManifest().content_scripts?.[0]?.matches||[]).filter(x=>/^https:\/\/copilot\.cloud\.microsoft\/chat\/agent\/T_[^/*?]+\*$/.test(x)).map(x=>x.slice(0,-1));
@@ -210,6 +246,19 @@ async function build(question){
  return result;
 }
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
+ if(['picker-arm','picker-claim'].includes(msg?.kind)){
+  if(sender.id!==chrome.runtime.id||!Number.isInteger(sender.tab?.id))return false;
+  (async()=>{
+   const tab=await chrome.tabs.get(sender.tab.id);
+   if(routeAgentIndex(tab.url)<0)return reply(null);
+   if(msg.kind==='picker-arm'){
+    if(sender.frameId!==0||new URL(sender.url).origin!=='https://copilot.cloud.microsoft'||typeof sharePointPilotConfig==='undefined')return reply(false);
+    return reply(pickerArm(sender.tab.id,tab.url,msg.url,sharePointPilotConfig));
+   }
+   if(!Number.isInteger(sender.frameId)||sender.frameId<=0)return reply(null);
+   return reply(pickerClaim(sender.tab.id,tab.url,sender.url));
+  })().catch(()=>reply(null));return true;
+ }
  if(typeof msg?.question!=='string'||!msg.question.trim()||sender.id!==chrome.runtime.id)return false;
  if(sender.frameId!==0||!Number.isInteger(sender.tab?.id))return false;
  // The message's frame URL can remain at the initial document after SPA navigation.
